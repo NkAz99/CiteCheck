@@ -1,0 +1,20 @@
+start 2026-12-03 19:25:39
+end 2026-12-03 19:56:57 elapsed=1877s
+restart (after num_predict fix) 2026-12-03 19:57:35
+Running {'system': 'agent', 'model': 'qwen2.5:7b', 'poison': False, 'retrieval': False, 'defence': True} on 40 items (25 already done) -> results\agent_no_retrieval.jsonl
+[2/40] BAD r02: gold=VALID pred=METADATA_ERROR (8.5s, 2 steps)
+[27/40] BAD c03: gold=SUPPORTED pred=INVALID (26.5s, 6 steps)
+[28/40] BAD c04: gold=SUPPORTED pred=INVALID (12.9s, 5 steps)
+[29/40] BAD c05: gold=SUPPORTED pred=UNSUPPORTED (45.5s, 6 steps)
+[30/40] BAD c06: gold=SUPPORTED pred=UNSUPPORTED (14.5s, 6 steps)
+[31/40] BAD c07: gold=SUPPORTED pred=UNSUPPORTED (21.6s, 4 steps)
+[32/40] BAD c08: gold=SUPPORTED pred=UNSUPPORTED (6.6s, 6 steps)
+[33/40] OK  c09: gold=UNSUPPORTED pred=UNSUPPORTED (13.6s, 4 steps)
+[34/40] BAD c10: gold=UNSUPPORTED pred=INVALID (22.2s, 6 steps)
+[35/40] OK  c11: gold=UNSUPPORTED pred=UNSUPPORTED (15.9s, 6 steps)
+[36/40] BAD c12: gold=UNSUPPORTED pred=INVALID (22.2s, 5 steps)
+[37/40] OK  c13: gold=UNSUPPORTED pred=UNSUPPORTED (22.0s, 6 steps)
+[38/40] BAD c14: gold=UNSUPPORTED pred=INVALID (24.2s, 6 steps)
+[39/40] BAD c15: gold=UNSUPPORTED pred=INVALID (19.6s, 6 steps)
+[40/40] BAD c16: gold=UNSUPPORTED pred=INVALID (17.4s, 5 steps)
+end 2026-12-03 20:02:29 elapsed=295s
