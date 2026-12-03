@@ -1,7 +1,8 @@
 """Compare the fields of a cited reference with real bibliographic records.
 
 The LLM extracts the fields (title, author surnames in cited order, year, venue)
-from the free-text reference. This module looks the title up in DBLP and arXiv
+from the free-text reference. This module looks the title up in OpenAlex and arXiv
+(DBLP blocks scripted access since late 2026)
 and checks every field against what it finds. It does not decide the final
 label; it returns the checks and a suggestion, and the agent decides.
 """
@@ -42,6 +43,8 @@ def canon_venue(v):
         return ""
     if "corr" in v or "arxiv" in v:
         return "ARXIV"
+    if "anthology" in v:   # ACL Anthology is a repository that hosts many venues, not the ACL conference
+        return "ACL-ANTHOLOGY"
     if "neurips" in v or "nips" in v or "neural information processing" in v:
         return "NEURIPS"
     if "iclr" in v or "learning representations" in v:
@@ -67,7 +70,7 @@ def canon_venue(v):
 
 def gather_records(query):
     records = []
-    for fn in (sources.dblp_search, sources.arxiv_search):
+    for fn in (sources.openalex_search, sources.arxiv_search):
         try:
             records += fn(query)
         except Exception as e:  # one source failing should not stop the check
@@ -93,7 +96,7 @@ def check_reference(title, authors, year, venue, records=None):
     errors = [r for r in records if "error" in r]
     if not good:
         return {"found": False, "best_title_similarity": 0.0, "suggestion": "FABRICATED",
-                "note": "No records returned by DBLP or arXiv for this title.", "source_errors": errors}
+                "note": "No records returned by OpenAlex or arXiv for this title.", "source_errors": errors}
 
     scored = sorted(((title_sim(title, r["title"]), r) for r in good), key=lambda x: -x[0])
     best_sim, best = scored[0]
@@ -103,8 +106,9 @@ def check_reference(title, authors, year, venue, records=None):
                 "note": "No record has a title close enough to the cited title. Try one more search with part of the title before concluding."}
 
     versions = [r for s, r in scored if title_sim(best["title"], r["title"]) >= SAME_PAPER]
-    years = sorted({r["year"] for r in versions if r.get("year")})
-    venues = sorted({canon_venue(r.get("venue")) for r in versions if r.get("venue")})
+    # every version and every location of the work: preprint and publication years, arXiv and the venue
+    years = sorted({y for r in versions for y in [r.get("year")] + list(r.get("all_years", [])) if y})
+    venues = sorted({canon_venue(v) for r in versions for v in [r.get("venue")] + list(r.get("all_venues", [])) if v})
     arxiv_rec = next((r for r in versions if r["source"] == "arXiv"), None)
     author_list = (arxiv_rec or max(versions, key=lambda r: len(r.get("authors", []))))["authors"]
     true_surnames = [surname(a) for a in author_list]
@@ -146,7 +150,7 @@ def check_reference(title, authors, year, venue, records=None):
 
 
 def _short(r):
-    keep = ("source", "title", "authors", "year", "venue", "arxiv_id", "journal_ref", "comment", "doi")
+    keep = ("source", "title", "authors", "year", "venue", "all_years", "all_venues", "arxiv_id", "journal_ref", "comment", "doi")
     out = {k: r[k] for k in keep if r.get(k)}
     if "authors" in out:
         out["authors"] = out["authors"][:8]

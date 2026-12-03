@@ -1,4 +1,7 @@
-"""Bibliographic sources: arXiv, DBLP and Crossref, with a file cache.
+"""Bibliographic sources: arXiv, OpenAlex, DBLP and Crossref, with a file cache.
+
+DBLP now answers scripted requests with an anti-bot challenge page (HTTP 202), so
+check_reference uses OpenAlex + arXiv instead (see results/RUN_NOTES.md).
 
 Every HTTP response is saved under data/cache/<source>/, so later runs (and the
 demo) work without network. Set CITECHECK_OFFLINE=1 to use the cache only.
@@ -16,7 +19,7 @@ from .config import CACHE_DIR
 
 USER_AGENT = "CiteCheck/0.1 (student course project; mailto:citecheck@example.com)"
 _last_call = {}
-MIN_GAP = {"arxiv": 3.0, "dblp": 1.0, "crossref": 1.0}   # seconds between live calls, to be polite
+MIN_GAP = {"arxiv": 3.0, "dblp": 1.0, "crossref": 1.0, "openalex": 1.0}   # seconds between live calls, to be polite
 
 
 def cached_get(source, url, params):
@@ -36,6 +39,8 @@ def cached_get(source, url, params):
         if r.status_code == 200:
             body = r.text
             break
+        if r.status_code == 202 and "not a bot" in r.text:
+            raise RuntimeError(f"{source} answered with an anti-bot challenge page (HTTP 202); scripted access is blocked")
         if r.status_code in (429, 500, 502, 503, 504):
             time.sleep(5 * (attempt + 1))
             continue
@@ -107,6 +112,51 @@ def dblp_search(query, n=5):
             "venue": info.get("venue", "") if isinstance(info.get("venue"), str) else ", ".join(info.get("venue", [])),
             "type": info.get("type", ""),
             "doi": info.get("doi", ""),
+        })
+    return out
+
+
+# ---------- OpenAlex ----------
+ARXIV_URL_ID = re.compile(r"arxiv\.org/(?:abs|pdf)/(\d{2})(\d{2})\.\d{4,5}", re.IGNORECASE)
+
+
+def openalex_search(query, n=5):
+    """Search OpenAlex works by title words. Each record carries every location of the
+    work: `all_venues` (all source names, e.g. the conference and arXiv) and `all_years`
+    (the publication year plus the year of any arXiv version, read from its arXiv id)."""
+    clean = " ".join(re.findall(r"[A-Za-z0-9]+", query))   # commas/colons break the filter syntax
+    body = cached_get("openalex", "https://api.openalex.org/works",
+                      {"filter": f"title.search:{clean}", "per_page": n})
+    out = []
+    for w in json.loads(body).get("results", []) or []:
+        locations = w.get("locations") or []
+        venues, years = [], set()
+        if w.get("publication_year"):
+            years.add(int(w["publication_year"]))
+        arxiv_id = ""
+        for loc in locations:
+            name = (loc.get("source") or {}).get("display_name") or ""
+            if name and name not in venues:
+                venues.append(name)
+            for url in (loc.get("landing_page_url"), loc.get("pdf_url")):
+                m = ARXIV_URL_ID.search(url or "")
+                if m:
+                    years.add(2000 + int(m.group(1)))
+                    arxiv_id = arxiv_id or m.group(0).rsplit("/", 1)[-1]
+                    if not any("arxiv" in v.lower() for v in venues):
+                        venues.append("arXiv")
+        primary = ((w.get("primary_location") or {}).get("source") or {}).get("display_name") or (venues[0] if venues else "")
+        out.append({
+            "source": "OpenAlex",
+            "title": w.get("display_name") or w.get("title") or "",
+            "authors": [(a.get("author") or {}).get("display_name", "") for a in w.get("authorships", [])],
+            "year": int(w.get("publication_year") or 0),
+            "venue": primary,
+            "all_venues": venues,
+            "all_years": sorted(years),
+            "type": w.get("type", ""),
+            "doi": (w.get("doi") or "").replace("https://doi.org/", ""),
+            **({"arxiv_id": arxiv_id} if arxiv_id else {}),
         })
     return out
 

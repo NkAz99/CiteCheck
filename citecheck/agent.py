@@ -33,7 +33,7 @@ except Exception:
 SYSTEM = """You are CiteCheck, an agent that checks one citation item using tools.
 
 How to work:
-- Reference item: (1) extract the title, the author surnames in cited order (stop at "et al."), the year and the venue; (2) call check_reference with them; (3) if it finds no matching paper, try once more with search_dblp or search_arxiv using a shorter part of the title; (4) decide the label from the field checks. If no real paper matches after searching, the label is FABRICATED.
+- Reference item: (1) extract the title, the author surnames in cited order (stop at "et al."), the year and the venue; (2) call check_reference with them; (3) if it finds no matching paper, try once more with search_openalex or search_arxiv using a shorter part of the title; (4) decide the label from the field checks. If no real paper matches after searching, the label is FABRICATED.
 - Claim item: (1) call get_abstract for the cited paper; (2) call search_paper with the specific facts and numbers of the claim; (3) compare every part and every number of the claim with the text you found; (4) decide SUPPORTED or UNSUPPORTED.
 - Finish by calling submit_verdict with the label and short evidence that quotes the record or passage you relied on.
 - You have at most {max_steps} steps. Do not guess from memory when a tool can check it.

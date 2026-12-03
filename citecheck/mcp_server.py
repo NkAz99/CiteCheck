@@ -25,7 +25,7 @@ def _dump(obj):
 
 @mcp.tool()
 def check_reference(title: str, authors: list[str], year: int, venue: str) -> str:
-    """Look up a cited paper in DBLP and arXiv and check each field of the reference.
+    """Look up a cited paper in OpenAlex and arXiv and check each field of the reference.
 
     title: the paper title as cited. authors: surnames of the authors in the order they are
     cited (leave out 'et al.'). year: cited year. venue: cited venue (e.g. NeurIPS, ICLR, ACL, arXiv).
@@ -37,9 +37,17 @@ def check_reference(title: str, authors: list[str], year: int, venue: str) -> st
 
 @mcp.tool()
 def search_dblp(query: str) -> str:
-    """Search DBLP (computer-science bibliography) by title words. Returns up to 5 records
-    with title, authors, year and venue."""
-    return _dump([compare_ref._short(r) for r in sources.dblp_search(query)])
+    """DBLP is unavailable: it blocks scripted access. Use search_openalex instead."""
+    return _dump({"error": "DBLP blocks scripted access (anti-bot challenge page), so this tool returns "
+                           "no data. Use search_openalex or search_arxiv instead."})
+
+
+@mcp.tool()
+def search_openalex(query: str) -> str:
+    """Search OpenAlex (scholarly works from all fields, with conference and journal venues) by
+    title words. Returns up to 5 records with title, authors, year, venue and all venues/years
+    of the work (e.g. both the arXiv preprint and the conference version)."""
+    return _dump([compare_ref._short(r) for r in sources.openalex_search(query)])
 
 
 @mcp.tool()
