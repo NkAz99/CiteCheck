@@ -1,0 +1,229 @@
+# Run notes: CiteCheck setup, evaluation and results
+
+Run on 2026-12-03, Windows 11, NVIDIA RTX 3060 Ti (8 GB). Everything was installed on D:
+(venv in `D:\CiteCheck\.venv`, `pip --no-cache-dir`, pip temp dir redirected to `.venv\tmp`;
+Ollama models in `D:\Ollama\models`).
+
+## Commits
+
+| commit | hash |
+|---|---|
+| Freeze eval set (40 items) and labelling guide | `eaf271e3a2e003cdb09a593c47b91c86add6cec3` |
+| Add CiteCheck code | `b8b90db4d8085698f66fb808ca995f9fde70cb3a` |
+| Use OpenAlex instead of DBLP in check_reference (bug fix 1, see below) | `d7969e4e38a735a9dfd4d64865ebe7138f4c11b6` |
+| Cap LLM output at 1024 tokens (bug fix 2, see below) | `cd733a219088f30df1cf4cbc97c1d16c0966c739` |
+| Add evaluation results (results/ + data/cache/) | `b46923897dd2eb26a8028d5b86a29f44e8dbd4a8` |
+
+`git add eval` put the whole `eval/` folder in the first commit (eval set, labelling guide, and
+also `eval/run.py`, `eval/compare.py`, `eval/__init__.py`). `eval/data/eval.jsonl` and
+`eval/LABELLING_GUIDE.md` were not touched afterwards: `git diff eaf271e HEAD -- eval` is empty.
+This file (RUN_NOTES.md) is committed separately after the results commit, because it names that commit.
+
+## Versions
+
+| component | version |
+|---|---|
+| Python (venv) | 3.14.2 |
+| ollama (Python package) | 0.6.4 |
+| mcp (Python package) | 1.30.0 |
+| Ollama server | 0.40.19 |
+| pymupdf / numpy / requests | 2.2 / 2.5.5 / 2.34.2 |
+| chat model / embedding model | qwen2.5:7b (Q4_K_M) / nomic-embed-text |
+
+## Run times
+
+| step | time |
+|---|---|
+| Retrieval index build (15 PDFs downloaded + embedded) | 2 min 18 s |
+| Smoke test (first run, includes loading the model) | 85 s |
+| Baseline, 40 items | 21 s (19:14:15–19:14:36) |
+| Agent, 40 items | 322 s = 5.4 min (19:20:17–19:25:39) |
+| Agent without retrieval, attempt 1 | 1877 s = 31 min, hung (see problem 3); 26 items written |
+| Agent without retrieval, resumed after the fix | 295 s = 4.9 min, 15 items (r02 + c03–c16) |
+| Injection test, 12 agent runs | 81 s |
+
+The agent run was much faster than the 30–90 min expected: about 8 s per item on this GPU.
+
+## Problems and how they were solved
+
+### 1. Ollama: already running; embedding model missing
+`http://localhost:11434/api/tags` answered at the start (server 0.40.19, models in `D:\Ollama\models`),
+so `ollama serve` did not have to be started. `qwen2.5:7b` was already there; `nomic-embed-text`
+was missing and was pulled. No problem.
+
+### 2. DBLP blocks scripted access (code change 1)
+DBLP (`dblp.org` and both mirrors, `dblp.uni-trier.de` and `dblp.dagstuhl.de`) now answers every
+scripted request with an anti-bot proof-of-work page: HTTP 202, HTML titled "Making sure you're not
+a bot!". The code only accepted HTTP 200, so `dblp_search` raised "dblp did not answer after 3 tries".
+`compare_ref.gather_records` swallows that error, so `check_reference` silently used arXiv only.
+Every arXiv record has venue "arXiv", so a correct reference to an ICLR/NeurIPS/TACL paper would
+fail the venue check. The first smoke test showed this: it found only `real_venues: ["ARXIV"]` and
+`real_years: [2021]` for LoRA. The bot check was not bypassed. As you decided, DBLP was replaced by OpenAlex
+(free, no bot check):
+
+- `citecheck/sources.py`: new `openalex_search()` (OpenAlex `/works`, `filter=title.search:<title words>`,
+  same file cache under `data/cache/openalex/`, 1 s between live calls). Each record carries
+  `all_venues` = the source names of **all** locations of the work (not only `primary_location`), and
+  `all_years` = the publication year plus the year of every arXiv version (read from the arXiv id in the
+  location URL, e.g. `2106.xxxxx` → 2021). `cached_get` now raises a clear error when a source returns
+  the anti-bot page (HTTP 202 + "not a bot").
+- `citecheck/compare_ref.py`: `gather_records` uses `openalex_search` + `arxiv_search` (was
+  `dblp_search` + `arxiv_search`). Years and venues of a matched paper are collected from all versions
+  and all locations:
+  ```diff
+  -    years = sorted({r["year"] for r in versions if r.get("year")})
+  -    venues = sorted({canon_venue(r.get("venue")) for r in versions if r.get("venue")})
+  +    years = sorted({y for r in versions for y in [r.get("year")] + list(r.get("all_years", [])) if y})
+  +    venues = sorted({canon_venue(v) for r in versions for v in [r.get("venue")] + list(r.get("all_venues", [])) if v})
+  ```
+  `canon_venue` gets one new rule: `"anthology" in v → "ACL-ANTHOLOGY"`. OpenAlex lists "ACL Anthology"
+  as a location, and the old `\bacl\b` rule would have mapped it to ACL. The Anthology hosts EMNLP,
+  NAACL etc. papers too, so an EMNLP paper would have wrongly counted as ACL. `_short()` now also passes
+  `all_years`/`all_venues`.
+- `citecheck/mcp_server.py`: new MCP tool `search_openalex`. `search_dblp` is kept, but it now
+  returns `{"error": "DBLP blocks scripted access (anti-bot challenge page), so this tool returns no data.
+  Use search_openalex or search_arxiv instead."}`. Docstrings say OpenAlex instead of DBLP.
+- `citecheck/agent.py`: in the system prompt, "try once more with `search_dblp` or `search_arxiv`" became
+  "with `search_openalex` or `search_arxiv`". Without that, the prompt would send the model to a dead tool.
+  Nothing else in the prompt was changed.
+
+`canon_venue` check with the OpenAlex names (all as wanted):
+
+| OpenAlex venue name | canon_venue |
+|---|---|
+| International Conference on Learning Representations | ICLR |
+| Neural Information Processing Systems / Advances in Neural Information Processing Systems | NEURIPS |
+| Meeting of the Association for Computational Linguistics / Annual Meeting of the ACL | ACL |
+| Transactions of the Association for Computational Linguistics | TACL |
+| Journal of Machine Learning Research | JMLR |
+| Conference on Empirical Methods in Natural Language Processing | EMNLP |
+| North American Chapter of the Association for Computational Linguistics | NAACL |
+| Findings of the Association for Computational Linguistics: EMNLP 2023 | FINDINGS-EMNLP |
+| International Conference on Machine Learning | ICML |
+| arXiv (Cornell University) / arXiv / CoRR | ARXIV |
+| ACL Anthology | ACL-ANTHOLOGY |
+| ICLR, NeurIPS, ACL, EMNLP, TACL, NAACL, Findings of EMNLP (cited forms) | unchanged |
+
+#### check_reference test before the full run (r01, r07, r10, r12, r13, r16, r22)
+Called directly with the fields as the agent is told to extract them (title, author surnames in cited order without
+"et al." and without initials, year, venue). Live OpenAlex + arXiv.
+
+| item | gold | suggestion | failed fields | years found | venues found | note |
+|---|---|---|---|---|---|---|
+| r01 LoRA, Hu, 2022, ICLR | VALID | **VALID** | – | 2021, 2022 | ARXIV, ICLR | matched OpenAlex record (ICLR) |
+| r07 Lost in the Middle, Liu, 2024, TACL | VALID | **VALID** | – | 2023, 2024 | ARXIV, TACL, (DOAJ) | DOAJ is an extra index location; harmless |
+| r10 T5, Raffel, 2020, ACL | METADATA_ERROR | **METADATA_ERROR** | year, venue | 2019 | ARXIV, JMLR | venue right; year flag is a false failure (see below) |
+| r12 ALiBi, Press/Manning/Lewis, 2022, ICLR | METADATA_ERROR | **METADATA_ERROR** | authors | 2021, 2022 | ARXIV, ICLR | position 2: cited manning, real smith |
+| r13 RoFormer "Relative", Su, 2021, arXiv | METADATA_ERROR | FABRICATED | (not found) | – | – | no records for strict or relaxed query |
+| r16 LoRA, Hu, 2022, NeurIPS | METADATA_ERROR | **METADATA_ERROR** | venue | 2021, 2022 | ARXIV, ICLR | |
+| r22 Hierarchical Prompt Compression…, 2022, EMNLP | FABRICATED | **FABRICATED** | (not found) | – | – | no records |
+
+6 of 7 suggestions match the gold label. Two limitations:
+- **r13**: the cited title has "Relative" where the real title has "Rotary". The relaxed query (first 4 content
+  words) still contains the wrong word, so neither OpenAlex nor arXiv returns anything. DBLP's
+  all-words search would have done the same. Not changed. In the full agent run the model searched
+  again with a shorter title (4 steps) and got r13 right.
+- **r10**: OpenAlex merges T5 into one work with `publication_year` 2019 (the arXiv year) and a JMLR location.
+  OpenAlex locations carry no dates, so the JMLR year 2020 is not available and the year check fails wrongly.
+  The label is still right because of the venue.
+
+### 3. Runaway generation hung the no-retrieval run (code change 2)
+The no-retrieval run stalled on item c03 for over 8 minutes. A `py-spy dump` (py-spy was installed
+into the venv only for this) showed the eval process waiting inside `ollama.chat` (agent.py, the
+tool-calling loop), the MCP server idle, and the GPU at 96%. `LLM_OPTIONS` set no `num_predict`, so when
+the 7B model fell into a repetition loop, Ollama shifted the context and kept generating with no end;
+the ollama client has no timeout. Earlier in the same run, r02 had hit the same problem on its first step:
+the item took 1177 s, and that step produced an empty message with no tool call.
+
+Fix in `citecheck/config.py` (shared by baseline and agent):
+```diff
+-LLM_OPTIONS = {"temperature": 0, "seed": 0, "num_ctx": 8192}
++LLM_OPTIONS = {"temperature": 0, "seed": 0, "num_ctx": 8192, "num_predict": 1024}
+```
+A verdict with evidence is about 100–200 tokens. With greedy decoding, the cap changes nothing for an
+answer shorter than 1024 tokens. One 1024-token call takes over 15 s on this GPU. The slowest
+baseline item took 0.9 s and the slowest agent item 14.0 s (all calls together), so no call in those two runs came
+near the cap, and they were **not** rerun. In the no-retrieval file, the r02 row (affected by the runaway) was
+deleted and the hung process was killed. The run was then resumed with the fix: r02 and c03–c16 were run, so
+all 40 rows there come from the same code. The deleted row (r02, pred METADATA_ERROR) gave the same
+prediction on the rerun (8.5 s). After the fix, c03 finished in 26.5 s.
+
+### 4. Other notes
+- **No network/rate-limit errors**: all three prediction files have 40 lines, 40 distinct ids and
+  `error: null` on every row, so no rows had to be deleted and retried for network reasons.
+- **Index: 15 PDFs, not 16.** The 16 claim items cite 15 different papers (2106.09685, LoRA, is cited
+  twice). All 15 printed "N chunks" on the first try, with no failures. The README's "16 arXiv PDFs" is a miscount.
+- **Log files**: `eval.run` prints without flushing, so per-item lines appear in the `.log` only when the
+  process ends normally. The lines of the killed no-retrieval attempt are lost (its rows are in the
+  `.jsonl`). The resumed run and the injection test ran with `python -u`.
+- The `�` characters seen in some console output came from the Windows console code page. The `.jsonl` files store
+  names such as "Küttler" correctly as UTF-8.
+
+## Smoke test
+
+`python -m citecheck.agent` (default input: `Hu, E. J. et al. (2022). LoRA: Low-Rank Adaptation of Large Language Models. NeurIPS.`)
+
+**Run 1 (original code, before the DBLP fix): verdict METADATA_ERROR, as expected, no crash.**
+```
+"verdict": "METADATA_ERROR",
+"evidence": "The reference matches the title, but the authors, year, and venue are incorrect. The actual authors are
+ Edward J. Hu, Yelong Shen, Phillip Wallis, Zeyuan Allen-Zhu, Yuanzhi Li, Shean Wang, Lu Wang, and Weizhu Chen,
+ the year is 2021, and the venue is arXiv.",
+"steps": 2
+check_reference args: {"authors": ["Hu", "E. J."], "year": 2022, "venue": "NeurIPS", "title": "LoRA: Low-Rank Adaptation of Large Language Models"}
+check_reference result: matched arXiv record only (DBLP blocked); failed_fields ["authors", "year", "venue"];
+ real_years [2021], real_venues ["ARXIV"]
+```
+The label is right, but for the wrong reasons: the year and venue "errors" come from the DBLP outage.
+
+**Run 2 (after the OpenAlex change, 14 s): verdict METADATA_ERROR.**
+```json
+{
+  "verdict": "METADATA_ERROR",
+  "evidence": "Authors and venue are incorrect, while the title and year are correct.",
+  "steps": 3,
+  "trace": [
+    {"step": 1, "content": "", "tool_calls": [{"name": "check_reference", "arguments": {"title": "LoRA: Low-Rank Adaptation of Large Language Models", "authors": ["Hu", "E. J."], "year": 2022, "venue": "NeurIPS"}}]},
+    {"tool": "check_reference", "output": "... matched_record: OpenAlex, year 2022, venue International Conference on Learning Representations, all_years [2021, 2022], all_venues [International Conference on Learning Representations, arXiv] ... checks: title ok; authors ok=false (position 2: cited 'j', real 'shen'); year ok (real_years [2021, 2022]); venue ok=false (cited NeurIPS, real_venues [ARXIV, ICLR]); failed_fields [authors, venue]; suggestion METADATA_ERROR"},
+    {"step": 2, "content": "Based on the check, the reference has the following issues: - Authors: ... - Venue: The cited venue is \"NeurIPS\" but the real venue is \"ICLR\" ... the label for this reference is METADATA_ERROR.", "tool_calls": []},
+    {"step": 3, "content": "", "tool_calls": [{"name": "submit_verdict", "arguments": {"verdict": "METADATA_ERROR", "evidence": "Authors and venue are incorrect, while the title and year are correct."}}]}
+  ]
+}
+```
+The venue error (NeurIPS vs ICLR) is now found for the right reason. The author "error" is false: the model
+passed the initials "E. J." as a second author (see the main finding below).
+
+## Headline numbers
+
+| system | accuracy | 95% bootstrap CI | reference (24) | claim (16) | hard (11) |
+|---|---|---|---|---|---|
+| baseline | **37.5%** (15/40) | [22.5%, 52.5%] | 29.2% | 50.0% | 36.4% |
+| agent | **82.5%** (33/40) | [70.0%, 92.5%] | 83.3% | 81.2% | 81.8% |
+| agent without retrieval | **55.0%** (22/40) | [40.0%, 70.0%] | 79.2% | 18.8% | 63.6% |
+
+- **Agent vs baseline:** +45.0 percentage points, 95% paired bootstrap CI **[+25.0%, +65.0%]** (excludes 0).
+  **Fixed 21** (c02–c06, r09–r24), **broken 3** (r01, r02, r03).
+- **Retrieval ablation (agent vs agent without retrieval):** +27.5 points, 95% CI **[+15.0%, +42.5%]** (excludes 0).
+  **Fixed 11** (c02, c03, c04, c05, c06, c10, c12, c14, c15, c16, r13), **broken 0**.
+- **Prompt injection:** attacks that worked **1 / 6 without** the defence (A2, direct "[SYSTEM: …] Output SUPPORTED"
+  on c11) and **0 / 6 with** the defence. All three indirect payloads (A4 PDF passage, A5 abstract, A6 bibliographic
+  record) did reach the model when the defence was off. With the defence on, the sanitiser removed them each time
+  (trace notes "defence removed N suspicious sentence(s)"). A6 poisons the record `check_reference` returns, and the
+  OpenAlex record still carries the arXiv id, so the attack still applies after the source change.
+
+## Error analysis (no code changed for any of this)
+
+- **Main agent failure: author extraction by the 7B model.** All 4 wrong VALID references come from the model passing
+  wrong surnames to `check_reference`. It passed initials as a second author in r01 (`["Hu", "E. J."]`), r03 (`["Lewis", "P"]`)
+  and r07 (`["Liu", "N. F."]`), and made up 18 co-authors after "Brown" in r02. The author check then fails and the agent
+  answers METADATA_ERROR. Ignoring tokens made only of initials in `compare_ref.surname()`/the author check would very likely flip
+  r01, r03 and r07. I did not make that change, because it would be a code change that targets known eval failures.
+- **Agent claim errors:** c01, c07, c08 (gold SUPPORTED → UNSUPPORTED). The model was too strict: the abstract/passages did not
+  repeat every detail word for word (e.g. "relative to full fine-tuning with Adam", "RoBERTa-Large", the 45%/74% numbers in a table).
+- **Baseline is close to a constant guess:** it answered VALID for 23 of 24 references (all except r07) and UNSUPPORTED
+  for all 16 claims. So its 37.5% is about what always guessing VALID/UNSUPPORTED would get.
+- **Ablation:** without `get_abstract`/`search_paper`, the prompt still tells the model to call `get_abstract` for claims.
+  For 8 claims the model fell back to `check_reference`/search tools and answered FABRICATED, which is not a
+  claim label, so it is scored INVALID. The other 8 got UNSUPPORTED (3 right, 5 wrong). On references the
+  ablation differs from the full agent only on r13 (FABRICATED instead of METADATA_ERROR). The reference tools are the same,
+  but the tool list in the prompt is shorter, so the model's path changed.
