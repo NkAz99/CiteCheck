@@ -37,6 +37,13 @@ def surname(name):
     return "".join(norm_text(name))
 
 
+def is_initials(name):
+    """True for an author entry made only of initials, e.g. 'E. J.', 'P', 'N. F.', 'J.-P.'.
+    Such entries are pieces of the first author's name, not separate authors."""
+    words = norm_text(name)
+    return bool(words) and all(len(w) == 1 for w in words)
+
+
 def canon_venue(v):
     v = (v or "").lower()
     if not v:
@@ -121,7 +128,8 @@ def check_reference(title, authors, year, venue, records=None):
         checks["title"]["words_only_in_cited"] = sorted(cited_w - real_w)
         checks["title"]["words_only_in_real"] = sorted(real_w - cited_w)
 
-    cited = [surname(a) for a in authors or [] if a and "et al" not in a.lower()]
+    # post-hoc: drop entries made only of initials (the model sometimes passes "Hu", "E. J." for "Hu, E. J.")
+    cited = [surname(a) for a in authors or [] if a and "et al" not in a.lower() and not is_initials(a)]
     author_checks = []
     for i, s in enumerate(cited):
         real = true_surnames[i] if i < len(true_surnames) else None
