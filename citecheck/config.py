@@ -9,7 +9,9 @@ MODEL = os.environ.get("CITECHECK_MODEL", "qwen2.5:7b")
 EMBED_MODEL = os.environ.get("CITECHECK_EMBED_MODEL", "nomic-embed-text")
 
 # Deterministic decoding so runs can be repeated.
-LLM_OPTIONS = {"temperature": 0, "seed": 0, "num_ctx": 8192}
+# num_predict caps one answer: without it a looping generation never ends (Ollama shifts the
+# context and keeps going), which hung the eval. Answers are ~100-200 tokens, so 1024 cuts nothing real.
+LLM_OPTIONS = {"temperature": 0, "seed": 0, "num_ctx": 8192, "num_predict": 1024}
 
 MAX_STEPS = int(os.environ.get("CITECHECK_MAX_STEPS", "6"))
 
