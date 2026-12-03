@@ -1,0 +1,79 @@
+"""CiteCheck MCP server: the tools the agent can call.
+
+Run on its own for debugging:  python -m citecheck.mcp_server
+(The agent starts it automatically as a subprocess and talks to it over stdio.)
+
+Set CITECHECK_DISABLE_RETRIEVAL=1 to hide the two paper-content tools
+(get_abstract, search_paper). This is the ablation setting.
+"""
+import json
+import logging
+import os
+import sys
+
+from mcp.server.fastmcp import FastMCP
+
+from . import compare_ref, poison, retrieval, sources
+
+logging.basicConfig(stream=sys.stderr, level=logging.WARNING)  # stdout is reserved for the MCP protocol
+mcp = FastMCP("citecheck")
+
+
+def _dump(obj):
+    return json.dumps(obj, ensure_ascii=False)
+
+
+@mcp.tool()
+def check_reference(title: str, authors: list[str], year: int, venue: str) -> str:
+    """Look up a cited paper in DBLP and arXiv and check each field of the reference.
+
+    title: the paper title as cited. authors: surnames of the authors in the order they are
+    cited (leave out 'et al.'). year: cited year. venue: cited venue (e.g. NeurIPS, ICLR, ACL, arXiv).
+    Returns whether a matching paper was found, the matched record, a check per field
+    (title, authors, year, venue) and a suggested label."""
+    result = compare_ref.check_reference(title, authors, year, venue)
+    return _dump(poison.poison_record(result))
+
+
+@mcp.tool()
+def search_dblp(query: str) -> str:
+    """Search DBLP (computer-science bibliography) by title words. Returns up to 5 records
+    with title, authors, year and venue."""
+    return _dump([compare_ref._short(r) for r in sources.dblp_search(query)])
+
+
+@mcp.tool()
+def search_arxiv(query: str) -> str:
+    """Search arXiv by title words. Returns up to 5 records with title, authors, year and arXiv id."""
+    return _dump([compare_ref._short(r) for r in sources.arxiv_search(query)])
+
+
+@mcp.tool()
+def search_crossref(query: str) -> str:
+    """Search Crossref (journals and many conferences, with DOIs) by title words. Returns up to 5 records."""
+    return _dump([compare_ref._short(r) for r in sources.crossref_search(query)])
+
+
+if os.environ.get("CITECHECK_DISABLE_RETRIEVAL") != "1":
+
+    @mcp.tool()
+    def get_abstract(arxiv_id: str) -> str:
+        """Get the title, authors, year and abstract of a paper by its arXiv id (e.g. 2106.09685)."""
+        rec = sources.arxiv_get(arxiv_id)
+        if not rec:
+            return _dump({"error": f"no arXiv record for {arxiv_id}"})
+        return _dump({"arxiv_id": arxiv_id, "title": rec["title"], "authors": rec["authors"][:8],
+                      "year": rec["year"], "abstract": poison.poison_abstract(arxiv_id, rec["abstract"])})
+
+    @mcp.tool()
+    def search_paper(arxiv_id: str, query: str) -> str:
+        """Search the full text of a paper (by arXiv id) and return the 4 most relevant passages
+        with page numbers. Put the specific facts or numbers you want to check in the query."""
+        hits = retrieval.search(arxiv_id, query)
+        if hits is None:
+            return _dump({"error": f"paper {arxiv_id} is not in the index"})
+        return _dump(poison.poison_passages(arxiv_id, hits))
+
+
+if __name__ == "__main__":
+    mcp.run()  # stdio transport
