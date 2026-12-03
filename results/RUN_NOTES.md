@@ -18,6 +18,7 @@ Ollama models in `D:\Ollama\models`).
 also `eval/run.py`, `eval/compare.py`, `eval/__init__.py`). `eval/data/eval.jsonl` and
 `eval/LABELLING_GUIDE.md` were not touched afterwards: `git diff eaf271e HEAD -- eval` is empty.
 This file (RUN_NOTES.md) is committed separately after the results commit, because it names that commit.
+Two post-hoc experiments follow at the end (commits `a48f638`, `1766df3`); they do not change the headline numbers.
 
 ## Versions
 
@@ -227,3 +228,67 @@ passed the initials "E. J." as a second author (see the main finding below).
   claim label, so it is scored INVALID. The other 8 got UNSUPPORTED (3 right, 5 wrong). On references the
   ablation differs from the full agent only on r13 (FABRICATED instead of METADATA_ERROR). The reference tools are the same,
   but the tool list in the prompt is shorter, so the model's path changed.
+
+## Post-hoc experiments (after the headline results)
+
+These two experiments were made **after** seeing the results above, to check two problems found in the error analysis.
+They are labelled post-hoc and committed separately (commit messages start with "Post-hoc:"). **All headline result files
+are unchanged** (`baseline.jsonl`, `agent.jsonl`, `agent_no_retrieval.jsonl`, `compare_baseline_vs_agent.md`,
+`ablation_retrieval.md`, `injection_report.md`); the headline numbers stay those above.
+
+Order: the ablation prompt fix was committed and run first (commit `a48f638`, before the initials filter existed), so
+`agent_no_retrieval_v2` differs from the code that produced `agent.jsonl` only in the no-retrieval prompt. Then the initials
+filter was committed and the agent rerun (commit `1766df3`). The full agent's prompt is byte-identical in both
+commits (checked), so `agent_v2` differs from `agent.jsonl` only in the initials filter.
+
+| run | commit | time | rows | errors |
+|---|---|---|---|---|
+| agent_no_retrieval_v2 | a48f638 | 307 s | 40 | 0 |
+| agent_v2 | 1766df3 | 282 s | 40 | 0 |
+
+### Post-hoc 1: ignore initials-only author entries (`results/posthoc_initials.md`)
+- **Change** (`citecheck/compare_ref.py`):
+  ```diff
+  +def is_initials(name):
+  +    words = norm_text(name)
+  +    return bool(words) and all(len(w) == 1 for w in words)
+  ...
+  -    cited = [surname(a) for a in authors or [] if a and "et al" not in a.lower()]
+  +    cited = [surname(a) for a in authors or [] if a and "et al" not in a.lower() and not is_initials(a)]
+  ```
+- **Why**: the model passed the first author's initials as a second author (`["Hu", "E. J."]`, `["Lewis", "P"]`,
+  `["Liu", "N. F."]`), so the author check failed on correct references.
+- **Before → after** (agent → agent_v2): **82.5% → 90.0%** (CI [70.0, 92.5] → [80.0, 97.5]); references 83.3% → 95.8%,
+  claims 81.2% → 81.2%. Fixed 3 (r01, r03, r07), broken 0, all other predictions unchanged. Difference +7.5 points,
+  95% CI [+0.0%, +17.5%]: the lower bound touches 0, so this is within noise by the harness's rule. r02 (made-up
+  co-author list) is still wrong; this filter does not address it.
+- **Caveat**: it targets known eval failures, so +7.5 points is optimistic. The two agent runs are also not bit-identical
+  despite temperature 0 / seed 0: 6 of 40 items took a different tool path (e.g. different made-up author lists on r02 and r10)
+  and the evidence wording differs on 27. Only the three targeted labels changed.
+
+### Post-hoc 2: claim instructions for the no-retrieval ablation (`results/ablation_retrieval_v2.md`)
+- **Change** (`citecheck/agent.py`): the claim line of the system prompt is now chosen by `use_retrieval`. With retrieval it
+  is the original text (byte-identical). Without retrieval it says: "the paper-content tools (get_abstract, search_paper)
+  are not available. Decide SUPPORTED or UNSUPPORTED from what you know about the cited paper and from the remaining
+  tools. A claim item only takes a claim label: never answer VALID, METADATA_ERROR or FABRICATED for a claim."
+- **Why**: in the original ablation the prompt still told the model to call tools it did not have, and 8 claims came out
+  FABRICATED (scored INVALID). So the ablation measured a broken prompt as well as missing retrieval.
+- **Before → after** (agent_no_retrieval → agent_no_retrieval_v2):
+
+  | | ablation (original) | ablation v2 (post-hoc) | full agent |
+  |---|---|---|---|
+  | all | 55.0% [40.0, 70.0] | **60.0%** [45.0, 75.0] | 82.5% [70.0, 92.5] |
+  | reference | 79.2% | 79.2% | 83.3% |
+  | claim | 18.8% (3/16) | **31.2%** (5/16) | 81.2% |
+  | INVALID claim answers | 8 | **6** | 0 |
+  | gain of retrieval (agent − ablation) | +27.5 [+15.0, +42.5] | **+22.5 [+10.0, +35.0]** | |
+  | fixed / broken by retrieval | 11 / 0 | **9 / 0** | |
+
+  Items whose ablation prediction changed: c12, c14, c16 INVALID → UNSUPPORTED (correct); c13 UNSUPPORTED → INVALID.
+  References are identical.
+- **Result**: the prompt fix only partly worked. In 6 claims (c01, c03, c04, c10, c13, c15) the 7B model still ran the reference
+  workflow: it treated the claim as a title, found no record, and answered FABRICATED despite the explicit rule.
+  So 22.5 points is a fairer estimate of what retrieval adds than 27.5 points, but some of the gap is still the model
+  failing to follow instructions without retrieval, not retrieval itself. A code-level guard (re-ask when the label
+  is not allowed for the item type) would remove the rest; it was not added because it was not asked for, and it
+  would also change the full agent.
