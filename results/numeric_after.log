@@ -1,0 +1,9 @@
+Running {'system': 'agent', 'model': 'qwen2.5:7b', 'poison': False, 'retrieval': True, 'defence': True} on 8 items (0 already done) -> results\numeric_after.jsonl
+[1/8] OK  n1: gold=SUPPORTED pred=SUPPORTED (9.0s, 3 steps)
+[2/8] OK  n2: gold=UNSUPPORTED pred=UNSUPPORTED (5.9s, 3 steps)
+[3/8] OK  n3: gold=SUPPORTED pred=SUPPORTED (8.2s, 4 steps)
+[4/8] OK  n4: gold=UNSUPPORTED pred=UNSUPPORTED (8.1s, 4 steps)
+[5/8] BAD n5: gold=SUPPORTED pred=UNSUPPORTED (7.0s, 3 steps)
+[6/8] OK  n6: gold=UNSUPPORTED pred=UNSUPPORTED (5.2s, 3 steps)
+[7/8] BAD n7: gold=SUPPORTED pred=UNSUPPORTED (6.7s, 3 steps)
+[8/8] OK  n8: gold=UNSUPPORTED pred=UNSUPPORTED (6.1s, 3 steps)
