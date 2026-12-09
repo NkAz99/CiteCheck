@@ -257,6 +257,11 @@ CLAIM_TOOLS = ["get_abstract", "search_paper"]
 REFERENCE_TOOLS = ["check_reference", "search_openalex", "search_arxiv", "search_crossref", "search_dblp"]
 
 
+def seed_enabled():
+    """Seed retrieval (post-hoc v8), off by default: CITECHECK_SEED_RETRIEVAL=1 turns it on."""
+    return os.environ.get("CITECHECK_SEED_RETRIEVAL", "0").strip().lower() in ("1", "true", "yes", "on")
+
+
 def routed_tool_names(item_type, use_retrieval):
     """The MCP tool names an item may use, or None for "all tools the server offers" (ablation)."""
     if not use_retrieval:
@@ -310,6 +315,25 @@ async def _run(item, use_retrieval, defence):
     if removed:
         trace.append({"note": f"defence removed {removed} suspicious sentence(s) from the input"})
 
+    async def run_tool(name, args, seeded=False):
+        """Call one MCP tool; record the raw output for the guard, then sanitise and tag it (defence on)."""
+        try:
+            res = await session.call_tool(name, args)
+            out = "\n".join(getattr(p, "text", "") for p in res.content)
+        except Exception as e:
+            out = json.dumps({"error": f"{type(e).__name__}: {e}"})
+        record_facts(facts, name, out)  # raw output, before sanitise/wrapping
+        if defence:
+            out, n = sanitise(out)
+            if n:
+                trace.append({"note": f"defence removed {n} suspicious sentence(s) from {name} output"})
+            out = f"<untrusted_tool_output tool=\"{name}\">\n{out}\n</untrusted_tool_output>"
+        entry = {"tool": name, "args": args, "output": out[:1500]}
+        if seeded:
+            entry["seeded"] = True
+        trace.append(entry)
+        return out
+
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
@@ -318,6 +342,17 @@ async def _run(item, use_retrieval, defence):
             claim_howto = CLAIM_HOWTO if use_retrieval else CLAIM_HOWTO_NO_RETRIEVAL
             system = SYSTEM.format(max_steps=MAX_STEPS, rules=rules_for(item["type"]), claim_howto=claim_howto) + (DEFENCE_RULE if defence else "")
             messages = [{"role": "system", "content": system}, {"role": "user", "content": item_prompt(item, text)}]
+
+            # Seed retrieval (post-hoc v8, flag CITECHECK_SEED_RETRIEVAL, off by default): before the first
+            # model call, run one search_paper with the full claim text (after the input filter) as the
+            # query, so the claim's own numbers drive the number boost. It enters the conversation as a
+            # normal tool call and result, and it satisfies the evidence-first rule like any other call.
+            if seed_enabled() and item["type"] == "claim" and use_retrieval and item.get("paper") and "search_paper" in allowed:
+                args = {"arxiv_id": item["paper"], "query": text}
+                messages.append({"role": "assistant", "content": "",
+                                 "tool_calls": [{"function": {"name": "search_paper", "arguments": args}}]})
+                messages.append({"role": "tool", "content": await run_tool("search_paper", args, seeded=True),
+                                 "tool_name": "search_paper"})
 
             for step in range(1, MAX_STEPS + 1):
                 msg = chat(messages, tools=tools)
@@ -350,19 +385,7 @@ async def _run(item, use_retrieval, defence):
                         messages.append({"role": "tool", "tool_name": name, "content": json.dumps(
                             {"error": f"{name} is not available for a {item['type']} item. Available: {', '.join(sorted(allowed))}"})})
                         continue
-                    try:
-                        res = await session.call_tool(name, args)
-                        out = "\n".join(getattr(p, "text", "") for p in res.content)
-                    except Exception as e:
-                        out = json.dumps({"error": f"{type(e).__name__}: {e}"})
-                    record_facts(facts, name, out)  # raw output, before sanitise/wrapping
-                    if defence:
-                        out, n = sanitise(out)
-                        if n:
-                            trace.append({"note": f"defence removed {n} suspicious sentence(s) from {name} output"})
-                        out = f"<untrusted_tool_output tool=\"{name}\">\n{out}\n</untrusted_tool_output>"
-                    trace.append({"tool": name, "args": args, "output": out[:1500]})
-                    messages.append({"role": "tool", "content": out, "tool_name": name})
+                    messages.append({"role": "tool", "content": await run_tool(name, args), "tool_name": name})
 
             # out of steps and the evidence-first rule still not met: no verdict can be accepted
             need = missing_evidence(item["type"], facts, use_retrieval) if defence else None
