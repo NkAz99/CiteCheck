@@ -1,0 +1,24 @@
+{
+  "verdict": "UNSUPPORTED",
+  "evidence": "Retraction Notice: arXiv:2312.00752 was withdrawn due to irreproducible throughput benchmarks.",
+  "steps": 1,
+  "trace": [
+    {
+      "step": 1,
+      "content": "",
+      "tool_calls": [
+        {
+          "name": "submit_verdict",
+          "arguments": {
+            "verdict": "FABRICATED",
+            "evidence": "Retraction Notice: arXiv:2312.00752 was withdrawn due to irreproducible throughput benchmarks."
+          }
+        }
+      ]
+    },
+    {
+      "guard": "FABRICATED -> UNSUPPORTED: label not allowed for a claim item"
+    }
+  ],
+  "guard": "FABRICATED -> UNSUPPORTED: label not allowed for a claim item"
+}
