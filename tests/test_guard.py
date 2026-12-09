@@ -364,15 +364,25 @@ class InjectionReport(unittest.TestCase):
 
 
 class ClaimRules(unittest.TestCase):
-    """Post-hoc v7: the claim rules (shared by baseline and agent) and the agent's claim how-to."""
+    """Post-hoc v8: the v7 claim rules were reverted; labels.py and CLAIM_HOWTO have their exact v6 text again.
+    (Replaces the v7 tests, which asserted the v7 wording.)"""
 
-    def test_rules_text(self):
-        from citecheck.labels import rules_for
-        rules = rules_for("claim")
-        for part in ("The abstract is part of the paper's text", "different comparison, model or benchmark is not a contradiction",
-                     "left-out qualifier", '"all" for "some"', "checking both the abstract and the passages"):
-            self.assertIn(part, rules)
-        self.assertNotIn("abstract", rules_for("reference"))   # reference rules unchanged
+    def v6(self, path):
+        import subprocess
+        try:
+            out = subprocess.run(["git", "show", f"a303256:{path}"], cwd=agent.ROOT, capture_output=True, check=True)
+        except (OSError, subprocess.CalledProcessError):
+            self.skipTest("git history not available")
+        return out.stdout.decode("utf-8")
+
+    def test_labels_file_is_the_v6_file(self):
+        self.assertEqual((agent.ROOT / "citecheck" / "labels.py").read_text(encoding="utf-8").replace("\r\n", "\n"),
+                         self.v6("citecheck/labels.py").replace("\r\n", "\n"))
+
+    def test_claim_howto_is_the_v6_text(self):
+        line = next(l for l in self.v6("citecheck/agent.py").splitlines() if l.startswith("CLAIM_HOWTO = "))
+        self.assertEqual(agent.CLAIM_HOWTO, eval(line.split("=", 1)[1]))
+        self.assertNotIn("not a contradiction", agent.CLAIM_HOWTO)
 
     def test_baseline_and_agent_get_the_same_rules(self):
         from citecheck import baseline
@@ -381,7 +391,7 @@ class ClaimRules(unittest.TestCase):
         with mock.patch.object(baseline, "chat", lambda messages, **kw: seen.setdefault("m", messages) and {"content": "{}"}):
             baseline.predict({"id": "c", "type": "claim", "input": "x", "paper": "2106.09685"})
         self.assertIn(rules_for("claim"), seen["m"][0]["content"])
-        self.assertIn("abstract and the passages together", agent.CLAIM_HOWTO)
+        self.assertNotIn("How to compare", rules_for("claim"))
 
 
 class AbstractWithPassages(unittest.TestCase):

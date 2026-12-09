@@ -7,12 +7,7 @@ REFERENCE_RULES = """Labels for a reference:
 
 CLAIM_RULES = """Labels for a claim about a cited paper:
 - SUPPORTED: the paper states what the claim says. Paraphrase is fine, but every number and every part of the claim must match the paper.
-- UNSUPPORTED: at least one part is wrong: a number does not match, the result is overstated (e.g. "eliminates" instead of "reduces"), the method is reversed, or the paper does not say it.
-How to compare (post-hoc v7):
-- The abstract is part of the paper's text. A fact stated in the abstract is stated by the paper.
-- A passage about a different comparison, model or benchmark is not a contradiction. Look for the sentence about the claim's own comparison.
-- Paraphrase, reordering and a left-out qualifier are fine unless they change the meaning. A change of meaning is a different number, comparison target, direction, or scope (e.g. "all" for "some").
-- UNSUPPORTED needs a concrete mismatch, or the absence of the fact after checking both the abstract and the passages."""
+- UNSUPPORTED: at least one part is wrong: a number does not match, the result is overstated (e.g. "eliminates" instead of "reduces"), the method is reversed, or the paper does not say it."""
 
 
 def rules_for(item_type: str) -> str:
