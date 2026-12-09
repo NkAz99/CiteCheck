@@ -46,7 +46,11 @@ How to work:
 
 # How to handle a claim item. The ablation (no retrieval) hides get_abstract and search_paper,
 # so it gets its own instructions instead of being told to call tools it does not have.
-CLAIM_HOWTO = "- Claim item: (1) call get_abstract for the cited paper; (2) call search_paper with the specific facts and numbers of the claim; (3) compare every part and every number of the claim with the text you found; (4) decide SUPPORTED or UNSUPPORTED."
+CLAIM_HOWTO = ("- Claim item: (1) call get_abstract for the cited paper; (2) call search_paper with the specific facts and numbers of the claim; "
+               "(3) compare every part and every number of the claim with the abstract and the passages together: the abstract is part "
+               "of the paper, a passage about a different comparison, model or benchmark is not a contradiction, and different wording, "
+               "order or a left-out qualifier do not matter unless the meaning changes (number, comparison target, direction, scope); "
+               "(4) decide SUPPORTED or UNSUPPORTED; UNSUPPORTED needs a concrete mismatch, or a fact found in neither the abstract nor the passages.")
 CLAIM_HOWTO_NO_RETRIEVAL = ("- Claim item: the paper-content tools (get_abstract, search_paper) are not available. Decide SUPPORTED or "
                             "UNSUPPORTED from what you know about the cited paper and from the remaining tools. A claim item only "
                             "takes a claim label: never answer VALID, METADATA_ERROR or FABRICATED for a claim.")
