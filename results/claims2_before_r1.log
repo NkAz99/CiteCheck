@@ -1,0 +1,25 @@
+Running {'system': 'agent', 'model': 'qwen2.5:7b', 'poison': False, 'retrieval': True, 'defence': True} on 14 items (0 already done) -> results\claims2_before_r1.jsonl
+[retrieval] indexed 1910.01108 on the fly: 29 chunks in 4.8 s
+[1/14] OK  s01: gold=SUPPORTED pred=SUPPORTED (13.9s, 3 steps)
+[retrieval] indexed 2104.09864 on the fly: 71 chunks in 4.6 s
+[2/14] OK  s02: gold=SUPPORTED pred=SUPPORTED (10.5s, 3 steps)
+[retrieval] indexed 2210.03629 on the fly: 168 chunks in 5.7 s
+[3/14] BAD s03: gold=SUPPORTED pred=UNSUPPORTED (12.0s, 3 steps)
+[retrieval] indexed 2005.14165 on the fly: 371 chunks in 8.7 s
+[4/14] BAD s04: gold=SUPPORTED pred=UNSUPPORTED (17.0s, 3 steps)
+[retrieval] indexed 2307.03172 on the fly: 98 chunks in 4.9 s
+[5/14] OK  s05: gold=SUPPORTED pred=SUPPORTED (10.5s, 3 steps)
+[retrieval] indexed 2212.10560 on the fly: 131 chunks in 5.5 s
+[6/14] OK  s06: gold=SUPPORTED pred=SUPPORTED (14.3s, 3 steps)
+[7/14] OK  u01: gold=UNSUPPORTED pred=UNSUPPORTED (8.2s, 3 steps)
+[retrieval] indexed 2001.08361 on the fly: 137 chunks in 5.4 s
+[8/14] OK  u02: gold=UNSUPPORTED pred=UNSUPPORTED (12.5s, 3 steps)
+[retrieval] indexed 2010.11929 on the fly: 103 chunks in 5.2 s
+[9/14] BAD u03: gold=UNSUPPORTED pred=SUPPORTED (11.8s, 3 steps)
+[retrieval] indexed 1909.11942 on the fly: 93 chunks in 4.8 s
+[10/14] OK  u04: gold=UNSUPPORTED pred=UNSUPPORTED (14.2s, 3 steps)
+[11/14] OK  u05: gold=UNSUPPORTED pred=UNSUPPORTED (7.3s, 3 steps)
+[retrieval] indexed 1907.11692 on the fly: 75 chunks in 4.6 s
+[12/14] OK  u06: gold=UNSUPPORTED pred=UNSUPPORTED (11.9s, 3 steps)
+[13/14] OK  u07: gold=UNSUPPORTED pred=UNSUPPORTED (7.7s, 3 steps)
+[14/14] OK  u08: gold=UNSUPPORTED pred=UNSUPPORTED (6.8s, 3 steps)
