@@ -89,6 +89,8 @@ def main():
                 "evidence": res.get("evidence", ""), "steps": res.get("steps", 0),
                 "seconds": round(time.time() - t0, 1), "error": error, "config": config,
                 "guard": res.get("guard"),  # post-hoc: set when the verdict guard changed the verdict
+                "refusals": res.get("refusals", 0),  # post-hoc v5: verdicts refused by the evidence-first rule
+                "not_verified": res.get("not_verified", False),
                 "trace": res.get("trace", []),
             }
             f.write(json.dumps(row, ensure_ascii=False) + "\n")

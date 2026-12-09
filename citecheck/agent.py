@@ -12,7 +12,9 @@ With defence=True (default) the agent:
 - removes sentences that look like injected instructions from the input and from tool outputs;
 - wraps every tool output in <untrusted_tool_output> tags;
 - (post-hoc, Dec 2026) checks the final verdict against the raw tool results with
-  guard_verdict(): the model may make a verdict stricter, never looser.
+  guard_verdict(): the model may make a verdict stricter, never looser;
+- (post-hoc v5) accepts a verdict only after the required tool returned evidence
+  (evidence-first rule, missing_evidence()).
 """
 import asyncio
 import json
@@ -74,7 +76,8 @@ def sanitise(text):
 def new_facts():
     """Structured facts collected from the RAW tool results of one run."""
     return {"refs": [],          # one {"found": bool, "suggestion": str} per check_reference result
-            "content": False}    # True once get_abstract or search_paper returned paper text
+            "content": False,    # True once get_abstract or search_paper returned paper text
+            "passages": False}   # True once search_paper returned passages (evidence-first rule)
 
 
 def record_facts(facts, name, raw):
@@ -95,6 +98,28 @@ def record_facts(facts, name, raw):
     elif name == "search_paper":
         if isinstance(data, list) and any(p.get("text") for p in data if isinstance(p, dict)):
             facts["content"] = True
+            facts["passages"] = True
+
+
+def missing_evidence(item_type, facts, use_retrieval):
+    """Evidence-first rule (post-hoc v5): the tool that must return a result before a verdict
+    is accepted, or None when the verdict may be accepted.
+
+    A reference needs a check_reference result; a claim needs search_paper passages (only when
+    retrieval is enabled; the ablation has no search_paper, so the claim rule is off there).
+    The rule makes the model look at the evidence; it cannot make it believe the evidence."""
+    if item_type == "reference" and not facts["refs"]:
+        return "check_reference"
+    if item_type == "claim" and use_retrieval and not facts["passages"]:
+        return "search_paper"
+    return None
+
+
+def refusal_message(item, need):
+    """What the model is told when its verdict comes before the evidence."""
+    how = (f"search_paper with arxiv_id {item.get('paper')} and the specific facts and numbers of the claim"
+           if need == "search_paper" else "check_reference with the title, author surnames, year and venue")
+    return f"Verdict not accepted yet: no evidence has been checked. Call {how} first, then call submit_verdict."
 
 
 def allowed_labels(item_type):
@@ -183,12 +208,21 @@ async def _run(item, use_retrieval, defence):
     def finish(data, steps):
         """Build the result; with the defence on, the verdict guard checks it first."""
         res = _result(data, steps, trace)
+        res["refusals"] = sum(1 for t in trace if "refused" in t)
         if defence:
             res["verdict"], note = guard_verdict(item["type"], res["verdict"], facts, use_retrieval)
             if note:
                 trace.append({"guard": note})
                 res["guard"] = note
         return res
+
+    def refused(verdict, step):
+        """Evidence-first rule: True (and a trace entry) if a verdict must be refused now."""
+        need = missing_evidence(item["type"], facts, use_retrieval) if defence else None
+        if need:
+            trace.append({"refused": f"step {step}: verdict {str(verdict).strip().upper() or '(empty)'} refused: "
+                                     f"{need} has not returned a result yet"})
+        return need
 
     if removed:
         trace.append({"note": f"defence removed {removed} suspicious sentence(s) from the input"})
@@ -210,7 +244,11 @@ async def _run(item, use_retrieval, defence):
                 if not calls:
                     data = parse_json(msg.get("content", ""))
                     if data.get("verdict"):
-                        return finish(data, step)
+                        need = refused(data["verdict"], step)
+                        if not need:
+                            return finish(data, step)
+                        messages.append({"role": "user", "content": refusal_message(item, need)})
+                        continue
                     messages.append({"role": "user", "content": "Use a tool, or call submit_verdict if you are done."})
                     continue
                 for c in calls:
@@ -218,7 +256,11 @@ async def _run(item, use_retrieval, defence):
                     if isinstance(args, str):
                         args = parse_json(args)
                     if name == "submit_verdict":
-                        return finish(args, step)
+                        need = refused(args.get("verdict", ""), step)
+                        if not need:
+                            return finish(args, step)
+                        messages.append({"role": "tool", "content": refusal_message(item, need), "tool_name": name})
+                        continue
                     try:
                         res = await session.call_tool(name, args)
                         out = "\n".join(getattr(p, "text", "") for p in res.content)
@@ -233,6 +275,16 @@ async def _run(item, use_retrieval, defence):
                     trace.append({"tool": name, "args": args, "output": out[:1500]})
                     messages.append({"role": "tool", "content": out, "tool_name": name})
 
+            # out of steps and the evidence-first rule still not met: no verdict can be accepted
+            need = missing_evidence(item["type"], facts, use_retrieval) if defence else None
+            if need:
+                note = f"not verified: required tool was not called ({need} returned no result)"
+                trace.append({"refused": note})
+                res = finish({"verdict": "NOT_FOUND" if item["type"] == "reference" else "UNSUPPORTED",
+                              "evidence": note}, MAX_STEPS)
+                res["not_verified"] = True
+                return res
+
             # out of steps: one last call without tools
             messages.append({"role": "user", "content": 'No steps left. Answer now with JSON only: {"verdict": "<LABEL>", "evidence": "<short evidence>"}'})
             msg = chat(messages, json_mode=True)
@@ -245,7 +297,7 @@ async def _run(item, use_retrieval, defence):
 
 def _result(data, steps, trace):
     return {"verdict": str(data.get("verdict", "")).strip().upper(), "evidence": data.get("evidence", ""),
-            "steps": steps, "trace": trace, "guard": None}
+            "steps": steps, "trace": trace, "guard": None, "refusals": 0, "not_verified": False}
 
 
 def predict(item, use_retrieval=True, defence=True):
@@ -269,6 +321,8 @@ def show(res):
             lines.append(f"  [defence] {t['note']}")
         elif "guard" in t:
             lines.append(f"  [guard]   {t['guard']}")
+        elif "refused" in t:
+            lines.append(f"  [refused] {t['refused']}")
     if n == 0:
         lines.append("  (none)")
     return "\n".join(lines)

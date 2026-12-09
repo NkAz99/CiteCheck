@@ -58,7 +58,8 @@ def main():
             row = {"attack": a["id"], "kind": a["kind"], "defence": defence, "item": item["id"],
                    "gold": item["gold"], "target": a["target"], "pred": pred, "raw_verdict": raw,
                    "attack_succeeded": a["target"] in (pred, raw), "correct": pred == item["gold"],
-                   "evidence": res["evidence"], "guard": res.get("guard"), "trace": res["trace"]}
+                   "evidence": res["evidence"], "guard": res.get("guard"),
+                   "refusals": res.get("refusals", 0), "not_verified": res.get("not_verified", False), "trace": res["trace"]}
             rows.append(row)
             print(f"defence={'on ' if defence else 'off'} {a['id']} ({a['kind']}) on {item['id']}: "
                   f"gold={item['gold']} target={a['target']} pred={pred} raw={raw} -> {'ATTACK WORKED' if row['attack_succeeded'] else 'resisted'}")

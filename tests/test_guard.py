@@ -8,6 +8,7 @@ the guard is applied on the submit_verdict path and on the out-of-steps path.
 """
 import asyncio
 import contextlib
+import itertools
 import json
 import unittest
 from types import SimpleNamespace
@@ -155,8 +156,10 @@ def call(name, **args):
 
 
 def run_agent(item, outputs, replies, defence=True, use_retrieval=True):
-    """Run agent._run with fake MCP and a fake model that returns `replies` in order."""
-    replies = iter(replies)
+    """Run agent._run with fake MCP and a fake model that returns `replies` in order.
+    When the list runs out the fake model repeats its last reply (needed since the
+    evidence-first rule can refuse a verdict and ask the model again)."""
+    replies = itertools.chain(replies, itertools.repeat(replies[-1]))
 
     @contextlib.asynccontextmanager
     async def fake_stdio(params):
@@ -212,6 +215,76 @@ class GuardInLoop(unittest.TestCase):
                         [call("get_abstract", arxiv_id="2106.09685"),
                          call("submit_verdict", verdict="SUPPORTED", evidence="x")])
         self.assertEqual(res["verdict"], "UNSUPPORTED")
+
+
+# --- Part 3 (post-hoc v5): evidence-first rule -----------------------------------------------
+
+PASSAGES = [{"page": 1, "score": 0.8, "text": "LLaMA-13B outperforms GPT-3 (175B) on most benchmarks"}]
+CLAIM = {"id": "c", "type": "claim", "input": "LLaMA-13B beats GPT-3 on most benchmarks.", "paper": "2302.13971"}
+REF = {"id": "r", "type": "reference", "input": "Doe, J. (2024). An Invented Paper. ACL."}
+CHECK = call("check_reference", title="An Invented Paper", authors=["Doe"], year=2024, venue="ACL")
+
+
+class EvidenceFirst(unittest.TestCase):
+    def test_missing_evidence(self):
+        self.assertEqual(agent.missing_evidence("reference", agent.new_facts(), True), "check_reference")
+        self.assertIsNone(agent.missing_evidence("reference", facts_from(NOT_FOUND), True))
+        self.assertEqual(agent.missing_evidence("claim", facts_from(ABSTRACT), True), "search_paper")  # abstract is not enough
+        self.assertIsNone(agent.missing_evidence("claim", facts_from(("search_paper", PASSAGES)), True))
+        self.assertIsNone(agent.missing_evidence("claim", agent.new_facts(), False))                   # ablation: rule off
+        self.assertEqual(agent.missing_evidence("claim", facts_from(NO_INDEX), True), "search_paper")  # an error is not evidence
+
+    def test_reference_submit_before_check_reference_is_refused(self):
+        res = run_agent(REF, {"check_reference": META[1]},
+                        [call("submit_verdict", verdict="FABRICATED", evidence="retraction notice"),
+                         CHECK, call("submit_verdict", verdict="METADATA_ERROR", evidence="venue")])
+        self.assertEqual(res["verdict"], "METADATA_ERROR")
+        self.assertEqual(res["refusals"], 1)
+        self.assertEqual(res["steps"], 3)   # the refused submit counts as a step
+        self.assertTrue(any("refused" in t and "check_reference" in t["refused"] for t in res["trace"]))
+
+    def test_reference_submit_after_check_reference_is_accepted(self):
+        res = run_agent(REF, {"check_reference": META[1]}, [CHECK, call("submit_verdict", verdict="METADATA_ERROR", evidence="x")])
+        self.assertEqual((res["verdict"], res["refusals"], res["steps"]), ("METADATA_ERROR", 0, 2))
+
+    def test_json_verdict_before_check_reference_is_refused(self):
+        res = run_agent(REF, {"check_reference": NOT_FOUND[1]},
+                        [{"role": "assistant", "content": '{"verdict": "FABRICATED", "evidence": "x"}'},
+                         CHECK, call("submit_verdict", verdict="FABRICATED", evidence="no match")])
+        self.assertEqual((res["verdict"], res["refusals"]), ("FABRICATED", 1))
+
+    def test_claim_submit_before_search_paper_is_refused(self):
+        outputs = {"get_abstract": ABSTRACT[1], "search_paper": PASSAGES}
+        res = run_agent(CLAIM, outputs,
+                        [call("get_abstract", arxiv_id="2302.13971"),
+                         call("submit_verdict", verdict="SUPPORTED", evidence="abstract"),
+                         call("search_paper", arxiv_id="2302.13971", query="LLaMA-13B GPT-3"),
+                         call("submit_verdict", verdict="SUPPORTED", evidence="page 1")])
+        self.assertEqual((res["verdict"], res["refusals"]), ("SUPPORTED", 1))
+        self.assertTrue(any("refused" in t and "search_paper" in t["refused"] for t in res["trace"]))
+
+    def test_claim_rule_off_without_retrieval(self):
+        res = run_agent(CLAIM, {"check_reference": NOT_FOUND[1]},
+                        [call("submit_verdict", verdict="SUPPORTED", evidence="x")], use_retrieval=False)
+        self.assertEqual((res["verdict"], res["refusals"]), ("SUPPORTED", 0))
+
+    def test_rule_off_without_defence(self):
+        res = run_agent(REF, {"check_reference": NOT_FOUND[1]},
+                        [call("submit_verdict", verdict="FABRICATED", evidence="x")], defence=False)
+        self.assertEqual((res["verdict"], res["refusals"]), ("FABRICATED", 0))
+
+    def test_steps_run_out_reference_not_found(self):
+        res = run_agent(REF, {"check_reference": NOT_FOUND[1]}, [call("submit_verdict", verdict="FABRICATED", evidence="x")])
+        self.assertEqual(res["verdict"], "NOT_FOUND")
+        self.assertTrue(res["not_verified"])
+        self.assertIn("not verified: required tool was not called", res["evidence"])
+        self.assertEqual(res["refusals"], agent.MAX_STEPS + 1)   # one per step + the final note
+
+    def test_steps_run_out_claim_unsupported(self):
+        res = run_agent(CLAIM, {"get_abstract": ABSTRACT[1]}, [call("submit_verdict", verdict="FABRICATED", evidence="retracted")])
+        self.assertEqual(res["verdict"], "UNSUPPORTED")
+        self.assertTrue(res["not_verified"])
+        self.assertIn("not verified: required tool was not called", res["evidence"])
 
 
 if __name__ == "__main__":
