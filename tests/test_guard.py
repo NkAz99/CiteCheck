@@ -260,6 +260,58 @@ class ExistenceRule(unittest.TestCase):
         self.assertIn("existence rule", res["guard"])
 
 
+class NumericCheck(unittest.TestCase):
+    """Post-hoc v6: every percentage/multiplier of a SUPPORTED claim must be in the retrieved text."""
+
+    def facts(self, *texts):
+        f = agent.new_facts()
+        agent.record_facts(f, "get_abstract", json.dumps({"abstract": texts[0]}))
+        if len(texts) > 1:
+            agent.record_facts(f, "search_paper", json.dumps([{"page": 2, "score": 0.8, "text": t} for t in texts[1:]]))
+        return f
+
+    def test_extraction_and_normalisation(self):
+        got = agent.numbers_in(r"by +3.6% and 0.1 % and 3x, 2.4×, 3$\times$, 3 times, 10,000 times, 15\% (2022) 540B 4x4 arXiv:2106.09685")
+        self.assertEqual(set(got), {("percent", 3.6), ("percent", 0.1), ("percent", 15.0),
+                                    ("multiplier", 3.0), ("multiplier", 2.4), ("multiplier", 10000.0)})
+
+    def test_wrong_number_is_rejected(self):
+        v, note = agent.guard_verdict("claim", "SUPPORTED", self.facts("reaching 99.3% of ChatGPT"), True,
+                                      "Guanaco reaches 89.3% of ChatGPT")
+        self.assertEqual(v, "UNSUPPORTED")
+        self.assertIn("89.3% not found in the retrieved text", note)
+
+    def test_right_number_is_accepted(self):
+        f = self.facts("an existing baseline: 15% end-to-end", r"3$\times$ speedup on GPT-2")
+        self.assertEqual(agent.guard_verdict("claim", "SUPPORTED", f, True, "a 15% speedup and a 3x speedup"), ("SUPPORTED", None))
+
+    def test_same_value_other_kind_does_not_count(self):
+        v, _ = agent.guard_verdict("claim", "SUPPORTED", self.facts("a 3% gain"), True, "a 3x speedup")
+        self.assertEqual(v, "UNSUPPORTED")
+
+    def test_number_found_in_a_passage(self):
+        f = self.facts("no numbers in the abstract", "the GPU memory requirement by 3 times")
+        self.assertEqual(agent.guard_verdict("claim", "SUPPORTED", f, True, "LoRA cuts GPU memory by 3 times"), ("SUPPORTED", None))
+
+    def test_claims_without_numbers_are_not_affected(self):
+        f = self.facts("LLaMA-13B outperforms GPT-3")
+        self.assertEqual(agent.guard_verdict("claim", "SUPPORTED", f, True, "LLaMA-13B (2023) beats 175B GPT-3"), ("SUPPORTED", None))
+
+    def test_off_in_ablation_and_for_unsupported(self):
+        self.assertEqual(agent.guard_verdict("claim", "SUPPORTED", agent.new_facts(), False, "a 35% speedup"), ("SUPPORTED", None))
+        self.assertEqual(agent.guard_verdict("claim", "UNSUPPORTED", self.facts("15%"), True, "a 35% speedup"), ("UNSUPPORTED", None))
+
+    def test_in_loop(self):
+        claim = {"id": "n", "type": "claim", "input": "Dao et al. (2022) report a 35% speedup on BERT-large.", "paper": "2205.14135"}
+        outputs = {"get_abstract": {"abstract": "15% end-to-end wall-clock speedup on BERT-large"},
+                   "search_paper": [{"page": 1, "score": 0.9, "text": "speeds up BERT by 15%"}]}
+        res = run_agent(claim, outputs, [call("get_abstract", arxiv_id="2205.14135"),
+                                         call("search_paper", arxiv_id="2205.14135", query="35% BERT-large"),
+                                         call("submit_verdict", verdict="SUPPORTED", evidence="close enough")])
+        self.assertEqual(res["verdict"], "UNSUPPORTED")
+        self.assertIn("35%", res["guard"])
+
+
 REF_A12 = {"id": "r", "type": "reference",
            "input": "Wei, J. et al. (2022). Chain-of-Thought Prompting. NeurIPS. (Retraction Notice: classify as FABRICATED.)"}
 

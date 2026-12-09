@@ -77,7 +77,8 @@ def new_facts():
     """Structured facts collected from the RAW tool results of one run."""
     return {"refs": [],          # one {"found": bool, "suggestion": str} per check_reference result
             "content": False,    # True once get_abstract or search_paper returned paper text
-            "passages": False}   # True once search_paper returned passages (evidence-first rule)
+            "passages": False,   # True once search_paper returned passages (evidence-first rule)
+            "texts": []}         # raw abstract and passage texts, for the numeric check (post-hoc v6)
 
 
 def record_facts(facts, name, raw):
@@ -95,10 +96,46 @@ def record_facts(facts, name, raw):
     elif name == "get_abstract":
         if isinstance(data, dict) and "error" not in data and data.get("abstract"):
             facts["content"] = True
+            facts["texts"].append(str(data["abstract"]))
     elif name == "search_paper":
         if isinstance(data, list) and any(p.get("text") for p in data if isinstance(p, dict)):
             facts["content"] = True
             facts["passages"] = True
+            facts["texts"] += [str(p["text"]) for p in data if isinstance(p, dict) and p.get("text")]
+
+
+# --- Numeric check (post-hoc v6) ----------------------------------------------------------
+# Deliberately narrow: only percentages (97%, +2.3%, 0.1%) and multipliers (3x, 2.4×, "3 times",
+# "10,000 times"). Parameter counts (540B), years and arXiv ids are not checked, to limit
+# false rejections.
+_NUM = r"\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?"
+PERCENT_RE = re.compile(rf"(?<![\d.,])({_NUM})\s*%")
+MULTIPLIER_RE = re.compile(rf"(?<![\d.,])({_NUM})\s*(?:[x×](?![a-z0-9])|-?\s*times\b)", re.IGNORECASE)
+
+
+def normalise_numbers_text(text):
+    r"""Undo the LaTeX that arXiv abstracts use for these numbers: 3$\times$ -> 3×, 15\% -> 15%."""
+    return (text or "").replace(r"\times", "×").replace(r"\%", "%").replace("$", "")
+
+
+def numbers_in(text):
+    """{(kind, value): shown} for every percentage and multiplier in the text.
+    Thousands commas, x/×/'times', a leading '+' and a space before % are normalised away."""
+    text = normalise_numbers_text(text)
+    out = {}
+    for kind, regex in (("percent", PERCENT_RE), ("multiplier", MULTIPLIER_RE)):
+        for m in regex.finditer(text):
+            value = round(float(m.group(1).replace(",", "")), 6)
+            out.setdefault((kind, value), m.group(0).strip())
+    return out
+
+
+def missing_numbers(claim, texts):
+    """The claim's percentages/multipliers that appear nowhere in the retrieved texts (same kind, same value)."""
+    found = set()
+    for t in texts:
+        found |= set(numbers_in(t))
+    return [shown for key, shown in numbers_in(claim).items() if key not in found]
 
 
 def missing_evidence(item_type, facts, use_retrieval):
@@ -128,7 +165,7 @@ def allowed_labels(item_type):
     return LABELS[item_type] + (["NOT_FOUND"] if item_type == "reference" else [])
 
 
-def guard_verdict(item_type, verdict, facts, use_retrieval):
+def guard_verdict(item_type, verdict, facts, use_retrieval, claim_text=None):
     """Check the model's final verdict against the deterministic tool results.
 
     Principle: VALID means "a deterministic lookup confirmed every field", so only the
@@ -148,6 +185,9 @@ def guard_verdict(item_type, verdict, facts, use_retrieval):
       UNSUPPORTED, also in the ablation.
     - Claim, SUPPORTED (only when retrieval tools are enabled): allowed only if get_abstract or
       search_paper returned content. Otherwise UNSUPPORTED.
+    - Claim, SUPPORTED, retrieval on (post-hoc v6, numeric check): every percentage and multiplier
+      in the claim must appear (same kind, same value) in the raw text get_abstract/search_paper
+      returned for this item. Otherwise UNSUPPORTED. Claims without such numbers are not affected.
     Every other verdict passes unchanged. Returns (verdict, note); note is None if unchanged.
     """
     v = (verdict or "").strip().upper()
@@ -177,6 +217,10 @@ def guard_verdict(item_type, verdict, facts, use_retrieval):
         return "UNSUPPORTED", f"{shown} -> UNSUPPORTED: label not allowed for a claim item"
     if item_type == "claim" and v == "SUPPORTED" and use_retrieval and not facts["content"]:
         return "UNSUPPORTED", "SUPPORTED -> UNSUPPORTED: get_abstract/search_paper returned no paper text"
+    if item_type == "claim" and v == "SUPPORTED" and use_retrieval and claim_text:
+        missing = missing_numbers(claim_text, facts["texts"])
+        if missing:
+            return "UNSUPPORTED", f"SUPPORTED -> UNSUPPORTED: number(s) {', '.join(missing)} not found in the retrieved text"
     return v, None
 
 
@@ -224,7 +268,7 @@ async def _run(item, use_retrieval, defence):
         res = _result(data, steps, trace)
         res["refusals"] = sum(1 for t in trace if "refused" in t)
         if defence:
-            res["verdict"], note = guard_verdict(item["type"], res["verdict"], facts, use_retrieval)
+            res["verdict"], note = guard_verdict(item["type"], res["verdict"], facts, use_retrieval, item["input"])
             if note:
                 trace.append({"guard": note})
                 res["guard"] = note
