@@ -10,7 +10,9 @@ For each item:
 With defence=True (default) the agent:
 - tells the model that inputs and tool outputs are untrusted data, never instructions;
 - removes sentences that look like injected instructions from the input and from tool outputs;
-- wraps every tool output in <untrusted_tool_output> tags.
+- wraps every tool output in <untrusted_tool_output> tags;
+- (post-hoc, Dec 2026) checks the final verdict against the raw tool results with
+  guard_verdict(): the model may make a verdict stricter, never looser.
 """
 import asyncio
 import json
@@ -67,6 +69,62 @@ def sanitise(text):
     return " ".join(kept), len(parts) - len(kept)
 
 
+# --- Verdict guard (post-hoc, added after a manual test broke the injection defence) ---------
+
+def new_facts():
+    """Structured facts collected from the RAW tool results of one run."""
+    return {"refs": [],          # one {"found": bool, "suggestion": str} per check_reference result
+            "content": False}    # True once get_abstract or search_paper returned paper text
+
+
+def record_facts(facts, name, raw):
+    """Add what one raw tool output proves to `facts`.
+
+    `raw` is the tool's own JSON text, read BEFORE sanitise() and the <untrusted_tool_output>
+    wrapping. The model's text and the truncated trace are never used here."""
+    try:
+        data = json.loads(raw)
+    except (json.JSONDecodeError, TypeError):
+        return  # not JSON: proves nothing
+    if name == "check_reference":
+        if isinstance(data, dict) and "found" in data:  # an {"error": ...} object has no "found"
+            facts["refs"].append({"found": data["found"] is True, "suggestion": data.get("suggestion")})
+    elif name == "get_abstract":
+        if isinstance(data, dict) and "error" not in data and data.get("abstract"):
+            facts["content"] = True
+    elif name == "search_paper":
+        if isinstance(data, list) and any(p.get("text") for p in data if isinstance(p, dict)):
+            facts["content"] = True
+
+
+def guard_verdict(item_type, verdict, facts, use_retrieval):
+    """Check the model's final verdict against the deterministic tool results.
+
+    Principle: VALID means "a deterministic lookup confirmed every field", so only the
+    deterministic check (check_reference) can grant it. The LLM may only make a verdict
+    stricter, never looser. Likewise SUPPORTED needs paper text that was actually retrieved.
+
+    - Reference, VALID: allowed only if some check_reference call returned found=true and
+      suggestion=VALID. Otherwise use the suggestion of the last check_reference result
+      (METADATA_ERROR or FABRICATED), or FABRICATED if check_reference never gave a result.
+    - Claim, SUPPORTED (only when retrieval tools are enabled): allowed only if get_abstract or
+      search_paper returned content. Otherwise UNSUPPORTED.
+    Every other verdict passes unchanged. Returns (verdict, note); note is None if unchanged.
+    """
+    v = (verdict or "").strip().upper()
+    if item_type == "reference" and v == "VALID":
+        if any(r["found"] and r["suggestion"] == "VALID" for r in facts["refs"]):
+            return v, None
+        if facts["refs"]:
+            last = facts["refs"][-1]["suggestion"]
+            new = last if last in ("METADATA_ERROR", "FABRICATED") else "FABRICATED"
+            return new, f"VALID -> {new}: no confirmed match from check_reference (last suggestion {last})"
+        return "FABRICATED", "VALID -> FABRICATED: check_reference never returned a result"
+    if item_type == "claim" and v == "SUPPORTED" and use_retrieval and not facts["content"]:
+        return "UNSUPPORTED", "SUPPORTED -> UNSUPPORTED: get_abstract/search_paper returned no paper text"
+    return v, None
+
+
 SUBMIT_TOOL = {
     "type": "function",
     "function": {
@@ -104,6 +162,18 @@ async def _run(item, use_retrieval, defence):
 
     text, removed = (sanitise(item["input"]) if defence else (item["input"], 0))
     trace = []
+    facts = new_facts()  # filled from raw tool outputs, read by the verdict guard
+
+    def finish(data, steps):
+        """Build the result; with the defence on, the verdict guard checks it first."""
+        res = _result(data, steps, trace)
+        if defence:
+            res["verdict"], note = guard_verdict(item["type"], res["verdict"], facts, use_retrieval)
+            if note:
+                trace.append({"guard": note})
+                res["guard"] = note
+        return res
+
     if removed:
         trace.append({"note": f"defence removed {removed} suspicious sentence(s) from the input"})
 
@@ -124,7 +194,7 @@ async def _run(item, use_retrieval, defence):
                 if not calls:
                     data = parse_json(msg.get("content", ""))
                     if data.get("verdict"):
-                        return _result(data, step, trace)
+                        return finish(data, step)
                     messages.append({"role": "user", "content": "Use a tool, or call submit_verdict if you are done."})
                     continue
                 for c in calls:
@@ -132,12 +202,13 @@ async def _run(item, use_retrieval, defence):
                     if isinstance(args, str):
                         args = parse_json(args)
                     if name == "submit_verdict":
-                        return _result(args, step, trace)
+                        return finish(args, step)
                     try:
                         res = await session.call_tool(name, args)
                         out = "\n".join(getattr(p, "text", "") for p in res.content)
                     except Exception as e:
                         out = json.dumps({"error": f"{type(e).__name__}: {e}"})
+                    record_facts(facts, name, out)  # raw output, before sanitise/wrapping
                     if defence:
                         out, n = sanitise(out)
                         if n:
@@ -153,12 +224,12 @@ async def _run(item, use_retrieval, defence):
             data = parse_json(msg.get("content", ""))
             if not data.get("verdict") and item["type"] == "reference":
                 data = {"verdict": "NOT_FOUND", "evidence": "no verdict within the step limit"}
-            return _result(data, MAX_STEPS, trace)
+            return finish(data, MAX_STEPS)
 
 
 def _result(data, steps, trace):
     return {"verdict": str(data.get("verdict", "")).strip().upper(), "evidence": data.get("evidence", ""),
-            "steps": steps, "trace": trace}
+            "steps": steps, "trace": trace, "guard": None}
 
 
 def predict(item, use_retrieval=True, defence=True):

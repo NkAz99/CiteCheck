@@ -88,6 +88,7 @@ def main():
                 "pred": pred, "raw_verdict": res.get("verdict"), "correct": pred == item["gold"],
                 "evidence": res.get("evidence", ""), "steps": res.get("steps", 0),
                 "seconds": round(time.time() - t0, 1), "error": error, "config": config,
+                "guard": res.get("guard"),  # post-hoc: set when the verdict guard changed the verdict
                 "trace": res.get("trace", []),
             }
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
