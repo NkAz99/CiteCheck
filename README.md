@@ -88,6 +88,21 @@ python -m unittest tests.test_guard -v
 
 API responses are cached in `data/cache/`, so the eval can be repeated offline (`set CITECHECK_OFFLINE=1`).
 
+## Check your own reference list
+
+Write one reference per line in a text file. Write a claim as `CLAIM | <arXiv id> | <claim text>`.
+Blank lines and lines starting with `#` are skipped. Example: `examples/refs_example.txt`.
+
+```
+python -m citecheck.check_list examples/refs_example.txt --out report.md
+```
+
+Each line runs through the agent with the injection defence and the verdict guard on. The report has a table
+(no., input, verdict, evidence, steps, guard note) and the counts per label; `examples/report_example.md` is the
+report for the example file. Claims can cite any arXiv paper: a paper that is not in `data/index` yet is downloaded
+and indexed the first time `search_paper` needs it (a few seconds; not in offline mode). The verdicts help with your own
+check; they do not replace reading the paper.
+
 ## Layout
 
 | Path | What it is |
@@ -96,11 +111,13 @@ API responses are cached in `data/cache/`, so the eval can be repeated offline (
 | `citecheck/mcp_server.py` | MCP server with the tools |
 | `citecheck/compare_ref.py` | Field-by-field reference comparison |
 | `citecheck/sources.py` | arXiv, OpenAlex, DBLP and Crossref clients with cache |
-| `citecheck/retrieval.py` | PDF download, chunking, embeddings, search |
+| `citecheck/retrieval.py` | PDF download, chunking, embeddings, search (indexes a missing paper on first use) |
+| `citecheck/check_list.py` | Checks a whole reference list and writes a Markdown report |
 | `citecheck/baseline.py` | Plain-prompt baseline |
 | `eval/` | Eval set, labelling guide, runner, comparison |
 | `security/` | Injection attacks and test runner |
 | `tests/` | Offline unit test of the verdict guard |
 | `demo.bat` | 5-case demo |
+| `examples/` | Example reference list and its report |
 | `docs/CHANGES_2026-12.md` | Plain-language explanation of the post-hoc guard work |
 | `results/` | Prediction files and reports |

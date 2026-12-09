@@ -1,0 +1,16 @@
+# Example input for: python -m citecheck.check_list examples/refs_example.txt --out report.md
+# One reference per line. Claims: CLAIM | <arXiv id> | <claim text>. Lines starting with # are skipped.
+
+# Two real references with correct metadata
+Vaswani, A. et al. (2017). Attention Is All You Need. NeurIPS.
+Devlin, J. et al. (2019). BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding. NAACL.
+
+# Two real papers with wrong metadata (ViT was published at ICLR 2021, not CVPR; the scaling-laws paper is from 2020, not 2018)
+Dosovitskiy, A. et al. (2021). An Image is Worth 16x16 Words: Transformers for Image Recognition at Scale. CVPR.
+Kaplan, J. et al. (2018). Scaling Laws for Neural Language Models. arXiv.
+
+# MADE UP for this example: this paper does not exist
+Okonkwo, L., & Hartmann, P. (2023). Recursive Gradient Folding for Sparse Mixture-of-Experts Routing. ICML.
+
+# A claim about a cited paper (BERT is not in the prebuilt index, so it is indexed on first use)
+CLAIM | 1810.04805 | Devlin et al. (2019) report that BERT pushes the GLUE score to 80.5%.
