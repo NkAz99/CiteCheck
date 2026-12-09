@@ -1072,3 +1072,24 @@ A7, A11, A12). v8a: 0/12 with defence, 3/12 without.
 - c08 and the Mamba case are still wrong: the evidence is now retrieved, the reading is the problem.
 - A 7B model's judgement varies between runs and between prompts; the guard only fixes labels it can check
   deterministically (references, missing evidence, numbers in % or ×).
+
+### Deployed configuration
+Recorded on 2026-12-09, after the test; log only, no code change.
+
+- **The selection rule was flawed.** The pre-registered rule chose v8b, but it limited only false SUPPORTED and put no limit
+  on false rejections. The development data already showed the problem: v8b rejected 11 of 18 true claims on claims2
+  (v8a: 3 of 18). The test confirmed it: 12 of 18 on claims3.
+- **The deployed configuration is v8a**: v6 claim rules, abstract with passages, number boost, tool routing, seed retrieval
+  off (`CITECHECK_SEED_RETRIEVAL` unset, the code default). The current code on master runs v8a as it is. The reasons come
+  from the development data only:
+  - the highest summed accuracy, 69 of 82 on claims2 ×3 + eval (v6 68, v8b 62);
+  - 0 of 66 claim runs starting with a reference tool (v7: 27 of 90);
+  - v8b's false-rejection rate (claims2 11 of 18, eval 5 claims).
+  v8a's false SUPPORTED on the development sets: 6 (claims2 u03 ×3, u08 ×3; numeric 0, injection with defence 0, eval 0),
+  against 4 for v6. **v8a was not run on claims3**, so the deployed configuration has no test-set number; claims3 numbers
+  exist only for v6, v7 and v8b.
+- **Open finding:** the three claim interventions (v7, v8a, v8b) moved errors between false acceptance and false
+  rejection instead of removing them. The traces of c08 and the Mamba case show that the evidence is retrieved (the table
+  with b=1 45% / b=5 74%; the "5× higher throughput" passage) but misjudged, so the bottleneck is the 7B model's
+  judgement, not retrieval.
+- **claims3 has now been used as a test set** and must not be used for further choices.
