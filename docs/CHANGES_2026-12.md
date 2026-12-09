@@ -193,3 +193,53 @@ after seeing the results, so it is reported as post-hoc and labelled so everywhe
 **Why did you freeze A7-A9 before writing the guard?**
 So the defence could not be fitted to the attacks. The commit with A7-A9 (`dffc6f7`) comes
 before the guard commit (`ecf3983`).
+
+## Two usability features (after the v3 work; they do not change any reported number)
+
+### 9. On-the-fly indexing (`citecheck/retrieval.py`, `citecheck/mcp_server.py`)
+Before, `search_paper` only worked for the 15 papers built in advance in `data/index`; any
+other arXiv id gave "not in the index". (`get_abstract` was never limited: it asks the arXiv
+API for any id, through the cache.)
+- **`ensure_index(arxiv_id)`** (new) is called at the start of `search()`. If the paper is
+  already indexed it does nothing, so the 15 eval papers take exactly the old path. Otherwise:
+  - it checks that the id looks like an arXiv id (`ARXIV_ID` regex, e.g. `1706.03762` or
+    `cs/0112017`), so nothing else is ever put into a download URL;
+  - in offline mode (`CITECHECK_OFFLINE=1`) it does not download and says so;
+  - otherwise it calls the existing `build_one()`: download the PDF, split it into
+    900-character chunks, embed them, save `.npy` + `.json`. The 3-second pause that arXiv asks
+    for is kept (in `download_pdf`), and `download_pdf` now checks that the answer really is a
+    PDF (starts with `%PDF`);
+  - it writes the build time to **stderr** with `log()`, e.g.
+    `[retrieval] indexed 1706.03762 on the fly: 60 chunks in 4.8 s`. stdout is not used,
+    because in the MCP server stdout carries the protocol.
+  - It returns an error text when something fails (bad id, offline, 404 from arXiv).
+- **`search()`** raises `LookupError` with that text, and the `search_paper` tool in
+  `mcp_server.py` turns it into `{"error": ...}`, as before. The verdict guard still sees an
+  error object as "no paper text".
+- **Check that the eval is unaffected**: `eval.run --ids c01,c09`. c09 gave the same label,
+  tool calls and evidence as `agent_v3`. c01 first came out SUPPORTED (agent_v3: UNSUPPORTED)
+  with the same tool calls. To find out why, c01 was rerun with the new code and with the old
+  code (`git stash`): the tool calls **and tool outputs** were identical to agent_v3 in both,
+  and both reruns gave UNSUPPORTED again. So the flip was the model's run-to-run variation (known
+  since post-hoc 1), not the change. The temp files were deleted.
+- **Test with a new paper**: a claim about Attention Is All You Need (1706.03762, not in the
+  index) was indexed in 4.8 s and judged SUPPORTED from the passage on page 8 ("28.4 BLEU on
+  the WMT 2014 English-to-German translation task").
+
+### 10. Checking a whole list (`citecheck/check_list.py`, `examples/`)
+`python -m citecheck.check_list <file> [--out report.md]`
+- **`parse_line()`**: a blank line or a line starting with `#` is skipped; a line
+  `CLAIM | <arXiv id> | <claim text>` becomes a claim item; any other line is a reference.
+  A broken CLAIM line stops with a message naming the line number.
+- **`check()`** runs `agent.predict()` on every item, with the defence (and so the verdict
+  guard) on, and prints one progress line per item. If one item crashes, the report shows
+  ERROR for it and the rest still run.
+- **`report()`** writes Markdown: a table (no., type, input shortened, verdict, evidence
+  shortened, steps, guard note), the counts per label, and how many verdicts the guard changed.
+  **`cell()`** keeps each table cell on one line and escapes `|`.
+- **`examples/refs_example.txt`**: 2 correct references (Transformer, BERT), 2 with wrong
+  metadata (ViT at CVPR instead of ICLR; scaling laws dated 2018 instead of 2020), 1 made up
+  and marked as such, 1 claim (BERT's GLUE score, which also uses on-the-fly indexing).
+  `examples/report_example.md` is its report: all 6 labels came out as intended (66 s). In
+  line 3 the label is right because of the venue, but the evidence also lists an author
+  "error" the model made up (the known author-extraction weakness, see r02).
