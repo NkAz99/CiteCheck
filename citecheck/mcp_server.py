@@ -77,9 +77,10 @@ if os.environ.get("CITECHECK_DISABLE_RETRIEVAL") != "1":
     def search_paper(arxiv_id: str, query: str) -> str:
         """Search the full text of a paper (by arXiv id) and return the 4 most relevant passages
         with page numbers. Put the specific facts or numbers you want to check in the query."""
-        hits = retrieval.search(arxiv_id, query)
-        if hits is None:
-            return _dump({"error": f"paper {arxiv_id} is not in the index"})
+        try:
+            hits = retrieval.search(arxiv_id, query)  # indexes the paper first if needed
+        except LookupError as e:
+            return _dump({"error": str(e)})
         return _dump(poison.poison_passages(arxiv_id, hits))
 
 

@@ -6,8 +6,12 @@ into overlapping chunks, embeds them with a local Ollama embedding model):
   python -m citecheck.retrieval build
 
 Then `search(arxiv_id, query)` returns the most similar chunks of that paper.
+A paper that is not in the index yet is indexed on first use (download, chunk,
+embed, save), so search_paper works for any arXiv paper with a PDF.
 """
 import json
+import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -34,6 +38,15 @@ def safe_id(arxiv_id):
     return arxiv_id.replace("/", "_")
 
 
+# new-style (2106.09685, 2106.09685v2) and old-style (cs/0112017, hep-th/9901001) arXiv ids
+ARXIV_ID = re.compile(r"^(\d{4}\.\d{4,5}|[a-z][a-z.-]*/\d{7})(v\d+)?$", re.IGNORECASE)
+
+
+def log(msg):
+    """Progress messages go to stderr: in the MCP server, stdout carries the protocol."""
+    print(f"[retrieval] {msg}", file=sys.stderr, flush=True)
+
+
 def download_pdf(arxiv_id):
     path = PDF_DIR / f"{safe_id(arxiv_id)}.pdf"
     if path.exists() and path.stat().st_size > 10_000:
@@ -42,6 +55,8 @@ def download_pdf(arxiv_id):
     r = requests.get(f"https://arxiv.org/pdf/{arxiv_id}", timeout=60,
                      headers={"User-Agent": "CiteCheck/0.1 (student course project)"})
     r.raise_for_status()
+    if not r.content.startswith(b"%PDF"):
+        raise RuntimeError(f"arXiv returned no PDF for {arxiv_id}")
     path.write_bytes(r.content)
     time.sleep(3)  # arXiv asks for a pause between downloads
     return path
@@ -79,11 +94,34 @@ def build_one(arxiv_id):
     return f"{len(chunks)} chunks"
 
 
+def ensure_index(arxiv_id):
+    """Build the index of a paper that is not indexed yet. Returns an error string, or None if ready.
+
+    Used by search() so that search_paper works beyond the 15 papers built in advance.
+    The arXiv pause between downloads is kept (download_pdf). Offline mode never downloads."""
+    if (INDEX_DIR / f"{safe_id(arxiv_id)}.json").exists():
+        return None
+    if not ARXIV_ID.match(arxiv_id or ""):
+        return f"'{arxiv_id}' is not an arXiv id"
+    if os.environ.get("CITECHECK_OFFLINE") == "1":
+        return f"paper {arxiv_id} is not in the index (offline mode: no download)"
+    t0 = time.time()
+    try:
+        result = build_one(arxiv_id)
+    except Exception as e:
+        log(f"could not index {arxiv_id}: {type(e).__name__}: {e}")
+        return f"could not index paper {arxiv_id}: {type(e).__name__}: {e}"
+    log(f"indexed {arxiv_id} on the fly: {result} in {time.time() - t0:.1f} s")
+    return None
+
+
 def search(arxiv_id, query, k=4):
+    """Top-k passages of one paper for the query. Raises LookupError if the paper cannot be indexed."""
+    error = ensure_index(arxiv_id)
+    if error:
+        raise LookupError(error)
     out_json = INDEX_DIR / f"{safe_id(arxiv_id)}.json"
     out_npy = INDEX_DIR / f"{safe_id(arxiv_id)}.npy"
-    if not out_json.exists():
-        return None
     chunks = json.loads(out_json.read_text(encoding="utf-8"))
     mat = np.load(out_npy)
     q = np.array(embed([QUERY_PREFIX + query], EMBED_MODEL)[0], dtype=np.float32)
