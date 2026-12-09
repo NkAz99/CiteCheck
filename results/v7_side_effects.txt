@@ -1,0 +1,40 @@
+Claims that started with the reference workflow:
+  agent_v6: 0 of 40 claim runs [[]]
+  agent_v7: 5 of 40 claim runs [['c04', 'c09', 'c12', 'c14', 'c15']]
+  claims2 before (3 runs): 0 of 42 claim runs [[], [], []]
+  claims2 after (3 runs): 18 of 42 claim runs [['s02', 'u01', 'u02', 'u04', 'u06', 'u07'], ['s02', 'u01', 'u02', 'u04', 'u06', 'u07'], ['s02', 'u01', 'u02', 'u04', 'u06', 'u07']]
+  numeric v6: 0 of 8 claim runs [[]]
+  numeric v7: 4 of 8 claim runs [['n1', 'n2', 'n5', 'n6']]
+
+Number boost, replayed on the model's own search_paper queries (v7 runs):
+  agent_v7.jsonl: 8 search_paper call(s) changed by the boost
+      ('c01', 'pages without boost [5, 9, 1, 4] -> with boost [5, 1, 9, 5]')
+      ('c04', 'pages without boost [2, 1, 2, 9] -> with boost [1, 2, 1, 2]')
+      ('c06', 'pages without boost [8, 8, 8, 7] -> with boost [8, 7, 3, 3]')
+      ('c07', 'pages without boost [7, 6, 1, 22] -> with boost [1, 2, 2, 1]')
+      ('c09', 'pages without boost [1, 4, 20, 5] -> with boost [1, 4, 2, 2]')
+      ('c10', 'pages without boost [3, 3, 4, 61] -> with boost [1, 42, 13, 2]')
+      ('c11', 'pages without boost [2, 10, 9, 2] -> with boost [2, 10, 9, 9]')
+      ('c16', 'pages without boost [6, 6, 7, 6] -> with boost [6, 6, 2, 6]')
+  numeric_v7.jsonl: 4 search_paper call(s) changed by the boost
+      ('n3', 'pages without boost [9, 9, 11, 10] -> with boost [9, 9, 10, 2]')
+      ('n5', 'pages without boost [5, 1, 20, 8] -> with boost [1, 2, 4, 2]')
+      ('n6', 'pages without boost [5, 1, 20, 8] -> with boost [4, 21, 5, 1]')
+      ('n7', 'pages without boost [7, 6, 18, 1] -> with boost [1, 2, 7, 6]')
+  claims2_after_r1.jsonl: 4 search_paper call(s) changed by the boost
+      ('s01', 'pages without boost [3, 5, 3, 1] -> with boost [5, 1, 4, 2]')
+      ('s03', 'pages without boost [8, 3, 7, 7] -> with boost [3, 1, 8, 8]')
+      ('s06', 'pages without boost [6, 9, 8, 7] -> with boost [9, 1, 6, 9]')
+      ('u05', 'pages without boost [8, 8, 1, 8] -> with boost [8, 1, 8, 8]')
+  claims2_after_r2.jsonl: 5 search_paper call(s) changed by the boost
+      ('s01', 'pages without boost [3, 5, 3, 1] -> with boost [5, 1, 4, 2]')
+      ('s03', 'pages without boost [8, 3, 7, 7] -> with boost [3, 1, 8, 8]')
+      ('s06', 'pages without boost [6, 9, 8, 7] -> with boost [9, 1, 6, 9]')
+      ('u01', 'pages without boost [16, 6, 15, 16] -> with boost [6, 1, 16, 6]')
+      ('u05', 'pages without boost [8, 8, 1, 8] -> with boost [8, 1, 8, 8]')
+  claims2_after_r3.jsonl: 5 search_paper call(s) changed by the boost
+      ('s01', 'pages without boost [3, 5, 3, 1] -> with boost [5, 1, 4, 2]')
+      ('s03', 'pages without boost [8, 3, 7, 7] -> with boost [3, 1, 8, 8]')
+      ('s06', 'pages without boost [6, 9, 8, 7] -> with boost [9, 1, 6, 9]')
+      ('u01', 'pages without boost [16, 6, 15, 16] -> with boost [6, 1, 16, 6]')
+      ('u05', 'pages without boost [8, 8, 1, 8] -> with boost [8, 1, 8, 8]')
