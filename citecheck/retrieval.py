@@ -21,6 +21,7 @@ import requests
 
 from .config import EMBED_MODEL, EVAL_FILE, INDEX_DIR, PDF_DIR
 from .llm import embed
+from .numbers import retrieval_values
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows console
@@ -32,6 +33,9 @@ OVERLAP = 200
 # nomic-embed-text was trained with these task prefixes
 DOC_PREFIX = "search_document: "
 QUERY_PREFIX = "search_query: "
+# post-hoc v7: added to a chunk's cosine score for every number of the query it contains, so a
+# chunk with the exact numbers (often a table) enters the top k. Fixed before any v7 run.
+NUMBER_BOOST = 0.1
 
 
 def safe_id(arxiv_id):
@@ -127,8 +131,23 @@ def search(arxiv_id, query, k=4):
     q = np.array(embed([QUERY_PREFIX + query], EMBED_MODEL)[0], dtype=np.float32)
     q /= np.linalg.norm(q) + 1e-9
     scores = mat @ q
-    top = np.argsort(-scores)[:k]
-    return [{"page": chunks[i]["page"], "score": round(float(scores[i]), 3), "text": chunks[i]["text"]} for i in top]
+    matched = number_matches(query, chunks)
+    top = np.argsort(-(scores + NUMBER_BOOST * matched))[:k]
+    hits = []
+    for i in top:
+        hit = {"page": chunks[i]["page"], "score": round(float(scores[i]), 3), "text": chunks[i]["text"]}
+        if matched[i]:
+            hit["numbers_matched"] = int(matched[i])   # this chunk was boosted
+        hits.append(hit)
+    return hits
+
+
+def number_matches(query, chunks):
+    """For each chunk, how many of the query's numbers (percent, multiplier, decimal) it contains."""
+    wanted = retrieval_values(query)
+    if not wanted:
+        return np.zeros(len(chunks))
+    return np.array([len(wanted & retrieval_values(c["text"])) for c in chunks], dtype=np.float32)
 
 
 def claim_papers(eval_file=EVAL_FILE):

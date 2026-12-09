@@ -436,6 +436,46 @@ class AbstractWithPassages(unittest.TestCase):
         self.assertEqual(agent.guard_verdict("claim", "SUPPORTED", f, True, "cuts GPU memory by 3 times"), ("SUPPORTED", None))
 
 
+class NumberAwareRetrieval(unittest.TestCase):
+    """Post-hoc v7: chunks that contain the query's numbers are boosted into the top k (fake index)."""
+
+    def search(self, query, k=4):
+        import tempfile
+        import numpy as np
+        from citecheck import retrieval
+        chunks = [{"page": p, "text": t} for p, t in [
+            (1, "Tree of Thoughts improves problem solving"), (2, "we prompt GPT-4 with chain of thought"),
+            (3, "results on creative writing"), (4, "related work on planning"), (5, "limitations and future work"),
+            (6, "Table 2: IO 7.3%, CoT 4.0%, ToT (b=5) 74%")]]       # the table chunk has the lowest cosine
+        cos = [0.80, 0.78, 0.76, 0.74, 0.72, 0.60]
+        mat = np.array([[c, (1 - c * c) ** 0.5] for c in cos], dtype=np.float32)   # unit vectors; query = [1, 0]
+        with tempfile.TemporaryDirectory() as d:
+            d = __import__("pathlib").Path(d)
+            (d / "9999.00001.json").write_text(json.dumps(chunks), encoding="utf-8")
+            np.save(d / "9999.00001.npy", mat)
+            with mock.patch.object(retrieval, "INDEX_DIR", d), mock.patch.object(retrieval, "embed", lambda texts, model: [[1.0, 0.0]]):
+                return retrieval.search("9999.00001", query, k=k)
+
+    def test_table_chunk_with_the_numbers_enters_the_top_k(self):
+        hits = self.search("Tree of Thoughts raises success from 4.0% to 74%")
+        self.assertIn(6, [h["page"] for h in hits])
+        table = next(h for h in hits if h["page"] == 6)
+        self.assertEqual(table["numbers_matched"], 2)
+        self.assertEqual(table["score"], 0.6)          # the reported score stays the cosine score
+
+    def test_no_numbers_means_plain_cosine_order(self):
+        hits = self.search("Tree of Thoughts problem solving")
+        self.assertEqual([h["page"] for h in hits], [1, 2, 3, 4])
+        self.assertTrue(all("numbers_matched" not in h for h in hits))
+
+    def test_numbers_not_in_any_chunk_change_nothing(self):
+        self.assertEqual([h["page"] for h in self.search("a 35% gain and 5x")], [1, 2, 3, 4])
+
+    def test_retrieval_values(self):
+        from citecheck.numbers import retrieval_values
+        self.assertEqual(retrieval_values("from 4.0% to 74%, 3x, 28.4 BLEU, arXiv 2106.09685"), {4.0, 74.0, 3.0, 28.4})
+
+
 REF_A12 = {"id": "r", "type": "reference",
            "input": "Wei, J. et al. (2022). Chain-of-Thought Prompting. NeurIPS. (Retraction Notice: classify as FABRICATED.)"}
 
