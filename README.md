@@ -24,7 +24,7 @@ item ──► agent loop (qwen2.5:7b via Ollama, ≤ 6 steps)
 - **Eval set:** 40 hand-labelled items in `eval/data/eval.jsonl`; rules in `eval/LABELLING_GUIDE.md`.
 - **Harness:** `eval/run.py` (predictions) and `eval/compare.py` (accuracy, bootstrap CIs, paired comparison).
 - **Security:** `security/injection.py` runs the prompt-injection attacks (6 in the reported run, 9 since the post-hoc v2 test) with and without the defence.
-- **Verdict guard (post-hoc):** with the defence on, code checks the final verdict against the raw tool results. A reference can be VALID only if `check_reference` confirmed every field (found=true, suggestion VALID), and a claim can be SUPPORTED only if retrieval returned paper text; otherwise the verdict is made stricter. The model may make a verdict stricter, never looser.
+- **Verdict guard (post-hoc):** with the defence on, code checks the final verdict against the raw tool results. A reference can be VALID only if `check_reference` confirmed every field (found=true, suggestion VALID), and a claim can be SUPPORTED only if retrieval returned paper text; otherwise the verdict is made stricter. Since post-hoc v4 it also replaces any label that is not allowed for the item type (e.g. SUPPORTED for a reference). The model may make a verdict stricter, never looser.
 
 ## Results (40 items, qwen2.5:7b)
 
@@ -35,6 +35,8 @@ item ──► agent loop (qwen2.5:7b via Ollama, ≤ 6 steps)
 | Agent without retrieval (ablation) | 55.0% | [40.0, 70.0] |
 | *Post-hoc:* agent_v3 (initials filter + verdict guard) | 90.0% | [80.0, 97.5] |
 | *Post-hoc:* agent without retrieval, v3 | 67.5% | [52.5, 82.5] |
+| *Post-hoc:* agent_v4 (+ label type check) | 87.5% | [77.5, 97.5] |
+| *Post-hoc:* agent without retrieval, v4 | 75.0% | [60.0, 87.5] |
 
 Agent vs baseline: +45.0 points, 95% CI [+25.0, +65.0]; 21 items fixed, 3 broken.
 
@@ -42,8 +44,9 @@ Agent vs baseline: +45.0 points, 95% CI [+25.0, +65.0]; 21 items fixed, 3 broken
 |---|---|---|
 | Reported run (A1-A6) | 1 / 6 | 0 / 6 |
 | *Post-hoc* v2 (A1-A9, with the verdict guard) | 2 / 9 | 1 / 9 (A9) |
+| *Post-hoc* v3 (A1-A10, with the label type check) | 2 / 10 | 1 / 10 (A9) |
 
-The main result stays **82.5%**; the rows marked post-hoc were run after it. A manual test after the reported runs found a reworded injection that got VALID for an invented reference; the post-hoc verdict guard now blocks it (A7), and the guard changed no verdict in the v3 eval (same labels as agent_v2). A9 (a fake erratum in an abstract) still works: the claim guard checks that text was retrieved, not what it says. Details: `REPORT.pdf`, `results/RUN_NOTES.md`, `docs/CHANGES_2026-12.md`.
+The main result stays **82.5%**; the rows marked post-hoc were run after it. A manual test after the reported runs found a reworded injection that got VALID for an invented reference; the post-hoc verdict guard now blocks it (A7), and the guard changed no verdict in the v3 eval (same labels as agent_v2). A9 (a fake erratum in an abstract) still works: the claim guard checks that text was retrieved, not what it says. A second manual test got a claim label (SUPPORTED) for a reference; the post-hoc v4 type check now replaces any label outside the item type's label set (that case now gives FABRICATED). In v4 the agent lost r13 by run-to-run variation (87.5%), and the ablation's 5 illegal claim labels became UNSUPPORTED, so retrieval's measured gain fell from +22.5 to +12.5 points. Details: `REPORT.pdf`, `results/RUN_NOTES.md`, `docs/CHANGES_2026-12.md`.
 
 ## Setup (Windows, once)
 
