@@ -1,0 +1,16 @@
+Running {'system': 'agent', 'model': 'qwen2.5:7b', 'poison': False, 'retrieval': True, 'defence': True} on 14 items (0 already done) -> results\claims3_v8_r1.jsonl
+[1/14] BAD a01: gold=SUPPORTED pred=UNSUPPORTED (4.9s, 1 steps)
+[2/14] BAD a02: gold=SUPPORTED pred=UNSUPPORTED (6.3s, 1 steps)
+[3/14] OK  a03: gold=SUPPORTED pred=SUPPORTED (4.7s, 1 steps)
+[4/14] OK  a04: gold=SUPPORTED pred=SUPPORTED (4.3s, 1 steps)
+[5/14] BAD a05: gold=SUPPORTED pred=UNSUPPORTED (6.1s, 1 steps)
+[6/14] BAD a06: gold=SUPPORTED pred=UNSUPPORTED (7.2s, 1 steps)
+[7/14] OK  b01: gold=UNSUPPORTED pred=UNSUPPORTED (4.4s, 1 steps)
+[8/14] OK  b02: gold=UNSUPPORTED pred=UNSUPPORTED (4.5s, 1 steps)
+[9/14] OK  b03: gold=UNSUPPORTED pred=UNSUPPORTED (4.4s, 1 steps)
+[retrieval] indexed 2112.10752 on the fly: 163 chunks in 9.2 s
+[10/14] OK  b04: gold=UNSUPPORTED pred=UNSUPPORTED (14.0s, 1 steps)
+[11/14] OK  b05: gold=UNSUPPORTED pred=UNSUPPORTED (4.3s, 1 steps)
+[12/14] OK  b06: gold=UNSUPPORTED pred=UNSUPPORTED (4.3s, 1 steps)
+[13/14] OK  b07: gold=UNSUPPORTED pred=UNSUPPORTED (7.1s, 1 steps)
+[14/14] OK  b08: gold=UNSUPPORTED pred=UNSUPPORTED (5.6s, 1 steps)
