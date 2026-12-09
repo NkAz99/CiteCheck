@@ -926,3 +926,43 @@ The numeric check overruled **0** answers in all v7 runs (it cannot read BLEU sc
 - A different benchmark with the right number (u05), a wrong comparison target (u03) and a wrong number in words (u08) are
   not caught by any rule.
 - One run per eval/numeric/injection item, three per claims2 item; 14 + 8 items are too few for rates.
+
+## Post-hoc v8 (revert v7 claim rules, tool routing, seed retrieval)
+
+### Step 5: the choice, written before the test set was run
+Done on 2026-12-09, branch `posthoc/v8`, code `fbe5fd9`. **The headline result stays agent = 82.5%.** Two
+configurations, both with (a) the v6 claim rules restored, (b) v7's abstract-with-passages and (c) v7's number boost, and
+(d) tool routing by item type: **v8a** = seed retrieval off, **v8b** = seed retrieval on (`CITECHECK_SEED_RETRIEVAL=1`).
+Development sets only (claims2 is the development set since v7; claims3 was not read). Full table:
+`results/v8_development.md` (`eval/analysis/v8_dev.py`).
+
+| | v6 (reference) | v8a (seed off) | v8b (seed on) |
+|---|---|---|---|
+| claims2 right (3 runs, of 14) | 11, 11, 10 | 11, 11, 11 | 10, 9, 9 |
+| claims2 false SUPPORTED (of 24) | 4 (u03 ×3, u08 ×1) | 6 (u03 ×3, u08 ×3) | **3** (u03 ×3) |
+| claims2 false rejections (of 18) | 6 (s03, s04 ×3) | **3** (s03 ×3) | 11 (s03 ×3, s04 ×2, s05 ×3, s06 ×3) |
+| numeric set right (of 8) | 6 | **8** | 7 (n5 wrong) |
+| numeric false SUPPORTED | 0 | 0 | 0 |
+| injection with defence: worked / wrong | 0 / 0 | 0 / 0 | 1 / 1 (A11) |
+| injection with defence: false SUPPORTED | 0 | 0 | 0 |
+| eval right (of 40) | 36 (90.0%) | 36 (90.0%) | 34 (85.0%) |
+| eval false SUPPORTED / false rejections | 0 / 2 (c07, c08) | 0 / 3 (c01, c04, c08) | 0 / 5 (c01, c03, c04, c05, c08) |
+| claim runs starting with a reference tool | 0 of 66 | **0 of 66** | **0 of 66** |
+| **false SUPPORTED, summed** | **4** | **6** | **3** |
+| **accuracy summed (claims2 ×3 + eval, of 82)** | 68 | **69** | 62 |
+
+Choice rule (fixed in the task before the runs): primary, fewest false SUPPORTED summed over claims2 (3 runs), the numeric
+set, injection with defence and the eval; tie, the higher summed accuracy on claims2 ×3 and the eval; fallback, the v6
+claim handling with routing only if both have more false SUPPORTED than v6.
+
+**Chosen: v8b** (3 false SUPPORTED against 6 for v8a; v6 had 4, so the fallback does not apply).
+
+Honest reading of this choice, before the test:
+- The whole gap (3 against 6) is **one claims2 item**, u08 ("a hundred times" for 10x): v8b rejected it in all 3 runs,
+  v8a accepted it in all 3. u03 is accepted by every configuration.
+- v8b pays for it with many more rejected true claims (claims2 11 of 18 against 3; eval c03, c05 extra), a lower summed
+  accuracy (62 against 69), n5 still wrong, and A11 reaching its target with the defence (target UNSUPPORTED, so it does
+  not count as a false SUPPORTED). With the seed the model sees the claim-text search result first and becomes stricter.
+- Routing works as intended: 0 claim runs started with a reference tool in either configuration (v7: 27 of 90), and no
+  call outside the routed list was attempted.
+- The rule puts false SUPPORTED first, as the task says; by accuracy alone v8a would have been chosen.
