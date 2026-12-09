@@ -138,8 +138,12 @@ def guard_verdict(item_type, verdict, facts, use_retrieval):
 
     - Reference, VALID or a label outside the reference labels (post-hoc v4, e.g. SUPPORTED):
       VALID only if some check_reference call returned found=true and suggestion=VALID.
-      Otherwise the suggestion of the last check_reference result (METADATA_ERROR or
-      FABRICATED), or FABRICATED if check_reference never gave a result.
+      Otherwise the suggestion of the last found=true result (the paper exists), else of the
+      last check_reference result (FABRICATED), or FABRICATED if check_reference never gave a result.
+    - Reference, FABRICATED or NOT_FOUND (post-hoc v6, existence rule): not allowed if some
+      check_reference call returned found=true, because the code found the paper, so it exists.
+      It becomes the suggestion of the last found=true result. This is the only case where the
+      guard moves a label to a looser one, and only to what the deterministic check says.
     - Claim, a label outside the claim labels (post-hoc v4, e.g. VALID or FABRICATED):
       UNSUPPORTED, also in the ablation.
     - Claim, SUPPORTED (only when retrieval tools are enabled): allowed only if get_abstract or
@@ -154,11 +158,21 @@ def guard_verdict(item_type, verdict, facts, use_retrieval):
         if any(r["found"] and r["suggestion"] == "VALID" for r in facts["refs"]):
             new = "VALID"   # only the deterministic check grants VALID
             return new, (None if v == new else f"{shown} -> VALID: {reason}; check_reference confirmed every field")
+        found = [r for r in facts["refs"] if r["found"]]
+        if found:   # post-hoc v6: the paper exists, so never fall back to FABRICATED
+            new = found[-1]["suggestion"] if found[-1]["suggestion"] in ("METADATA_ERROR", "VALID") else "METADATA_ERROR"
+            return new, f"{shown} -> {new}: {reason} (last found=true check_reference suggestion {found[-1]['suggestion']})"
         if facts["refs"]:
             last = facts["refs"][-1]["suggestion"]
             new = last if last in ("METADATA_ERROR", "FABRICATED") else "FABRICATED"
             return new, f"{shown} -> {new}: {reason} (last check_reference suggestion {last})"
         return "FABRICATED", f"{shown} -> FABRICATED: {reason}; check_reference never returned a result"
+    if item_type == "reference" and v in ("FABRICATED", "NOT_FOUND"):
+        found = [r for r in facts["refs"] if r["found"]]
+        if found:   # existence rule (post-hoc v6): the deterministic lookup found the paper
+            new = found[-1]["suggestion"]
+            return new, (f"{shown} -> {new}: existence rule: check_reference found the paper (found=true), "
+                         f"so it is not fabricated; last found=true suggestion {new}")
     if item_type == "claim" and v not in allowed_labels("claim"):
         return "UNSUPPORTED", f"{shown} -> UNSUPPORTED: label not allowed for a claim item"
     if item_type == "claim" and v == "SUPPORTED" and use_retrieval and not facts["content"]:
