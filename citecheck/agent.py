@@ -92,7 +92,9 @@ def record_facts(facts, name, raw):
         return  # not JSON: proves nothing
     if name == "check_reference":
         if isinstance(data, dict) and "found" in data:  # an {"error": ...} object has no "found"
-            facts["refs"].append({"found": data["found"] is True, "suggestion": data.get("suggestion")})
+            facts["refs"].append({"found": data["found"] is True, "suggestion": data.get("suggestion"),
+                                  "title": (data.get("matched_record") or {}).get("title"),   # for tool evidence (v6)
+                                  "failed": list(data.get("failed_fields") or [])})
     elif name == "get_abstract":
         if isinstance(data, dict) and "error" not in data and data.get("abstract"):
             facts["content"] = True
@@ -136,6 +138,29 @@ def missing_numbers(claim, texts):
     for t in texts:
         found |= set(numbers_in(t))
     return [shown for key, shown in numbers_in(claim).items() if key not in found]
+
+
+def tool_evidence(item_type, verdict, facts, note):
+    """Short deterministic evidence built only from the raw tool results (post-hoc v6).
+
+    Used whenever the guard or a rule changed the verdict, so the evidence shown matches the
+    verdict instead of repeating the model's (possibly injected) text.
+    Reference: found, suggestion, matched title and failed fields of the check_reference call the
+    guard relied on. Claim: the rule's note."""
+    if item_type == "reference":
+        refs = facts["refs"]
+        found = [r for r in refs if r["found"]]
+        confirmed = [r for r in found if r["suggestion"] == "VALID"]
+        r = (confirmed[-1] if verdict == "VALID" and confirmed else found[-1] if found else refs[-1] if refs else None)
+        if r is None:
+            return f"Tool evidence: check_reference returned no result. Rule: {note}"
+        parts = [f"check_reference found={'true' if r['found'] else 'false'}", f"suggestion {r['suggestion']}"]
+        if r.get("title"):
+            parts.append(f"matched title '{r['title']}'")
+        if r["found"]:
+            parts.append("failed fields: " + (", ".join(r["failed"]) if r["failed"] else "none"))
+        return f"Tool evidence: {'; '.join(parts)}. Rule: {note}"
+    return f"Tool evidence: {note}"
 
 
 def missing_evidence(item_type, facts, use_retrieval):
@@ -272,6 +297,9 @@ async def _run(item, use_retrieval, defence):
             if note:
                 trace.append({"guard": note})
                 res["guard"] = note
+                # post-hoc v6: the evidence must come from the tools; keep the model's text apart
+                res["model_evidence"] = res["evidence"]
+                res["evidence"] = tool_evidence(item["type"], res["verdict"], facts, note)
         return res
 
     def refused(verdict, step):
@@ -355,7 +383,8 @@ async def _run(item, use_retrieval, defence):
 
 def _result(data, steps, trace):
     return {"verdict": str(data.get("verdict", "")).strip().upper(), "evidence": data.get("evidence", ""),
-            "steps": steps, "trace": trace, "guard": None, "refusals": 0, "not_verified": False}
+            "steps": steps, "trace": trace, "guard": None, "refusals": 0, "not_verified": False,
+            "model_evidence": None}
 
 
 def predict(item, use_retrieval=True, defence=True):
@@ -364,9 +393,12 @@ def predict(item, use_retrieval=True, defence=True):
 
 def show(res):
     """A short readable summary of one result: verdict, evidence, tool calls, notes."""
-    lines = [f"Verdict:  {res['verdict']}", f"Evidence: {res['evidence']}"]
-    if res.get("guard"):  # the guard changes the verdict only; the evidence is still the model's own text
-        lines.append("          (the model's evidence for the verdict the guard overruled)")
+    lines = [f"Verdict:  {res['verdict']}"]
+    if res.get("model_evidence") is not None:  # the guard changed the verdict: tool evidence first
+        lines += [f"Evidence (from the tools): {res['evidence']}",
+                  f"Model's text (overruled):  {res['model_evidence']}"]
+    else:
+        lines.append(f"Evidence: {res['evidence']}")
     lines += [f"Steps:    {res['steps']}", "Tool calls:"]
     n = 0
     for t in res["trace"]:

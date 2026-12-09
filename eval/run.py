@@ -91,6 +91,7 @@ def main():
                 "guard": res.get("guard"),  # post-hoc: set when the verdict guard changed the verdict
                 "refusals": res.get("refusals", 0),  # post-hoc v5: verdicts refused by the evidence-first rule
                 "not_verified": res.get("not_verified", False),
+                "model_evidence": res.get("model_evidence"),  # post-hoc v6: model's text when the guard changed the verdict
                 "trace": res.get("trace", []),
             }
             f.write(json.dumps(row, ensure_ascii=False) + "\n")
