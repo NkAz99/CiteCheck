@@ -104,10 +104,15 @@ def record_facts(facts, name, raw):
             facts["content"] = True
             facts["texts"].append(str(data["abstract"]))
     elif name == "search_paper":
-        if isinstance(data, list) and any(p.get("text") for p in data if isinstance(p, dict)):
+        # post-hoc v7: {"abstract": ..., "passages": [...]}; a plain list of passages is still accepted
+        passages = data.get("passages") if isinstance(data, dict) else data
+        if isinstance(data, dict) and "error" not in data and data.get("abstract"):
             facts["content"] = True
-            facts["passages"] = True
-            facts["texts"] += [str(p["text"]) for p in data if isinstance(p, dict) and p.get("text")]
+            facts["texts"].append(str(data["abstract"]))
+        if isinstance(passages, list) and any(p.get("text") for p in passages if isinstance(p, dict)):
+            facts["content"] = True
+            facts["passages"] = True   # the evidence-first rule needs passages, not only the abstract
+            facts["texts"] += [str(p["text"]) for p in passages if isinstance(p, dict) and p.get("text")]
 
 
 # --- Numeric check (post-hoc v6) ----------------------------------------------------------

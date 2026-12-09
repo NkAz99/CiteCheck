@@ -75,13 +75,24 @@ if os.environ.get("CITECHECK_DISABLE_RETRIEVAL") != "1":
 
     @mcp.tool()
     def search_paper(arxiv_id: str, query: str) -> str:
-        """Search the full text of a paper (by arXiv id) and return the 4 most relevant passages
-        with page numbers. Put the specific facts or numbers you want to check in the query."""
+        """Search the full text of a paper (by arXiv id). Returns the paper's abstract and the 4 most
+        relevant full-text passages with page numbers, side by side. Put the specific facts or
+        numbers you want to check in the query."""
         try:
             hits = retrieval.search(arxiv_id, query)  # indexes the paper first if needed
         except LookupError as e:
             return _dump({"error": str(e)})
-        return _dump(poison.poison_passages(arxiv_id, hits))
+        # post-hoc v7: the abstract comes with the passages, so a passage about another comparison
+        # does not stand alone when the model decides. Same poisoning as get_abstract (tests only).
+        try:
+            rec = sources.arxiv_get(arxiv_id)
+            abstract = poison.poison_abstract(arxiv_id, rec["abstract"]) if rec else None
+        except Exception:   # e.g. offline with no cached record: passages only
+            abstract = None
+        return _dump({"arxiv_id": arxiv_id,
+                      "abstract": abstract,
+                      "passages": poison.poison_passages(arxiv_id, hits),
+                      "note": "abstract = the paper's abstract (arXiv); passages = full-text chunks with page numbers"})
 
 
 if __name__ == "__main__":
