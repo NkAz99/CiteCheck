@@ -97,29 +97,45 @@ def record_facts(facts, name, raw):
             facts["content"] = True
 
 
+def allowed_labels(item_type):
+    """The labels the agent may answer for an item type. NOT_FOUND is the agent's own fallback
+    for a reference with no verdict (eval/run.py normalise() scores it as FABRICATED)."""
+    return LABELS[item_type] + (["NOT_FOUND"] if item_type == "reference" else [])
+
+
 def guard_verdict(item_type, verdict, facts, use_retrieval):
     """Check the model's final verdict against the deterministic tool results.
 
     Principle: VALID means "a deterministic lookup confirmed every field", so only the
-    deterministic check (check_reference) can grant it. The LLM may only make a verdict
-    stricter, never looser. Likewise SUPPORTED needs paper text that was actually retrieved.
+    deterministic check (check_reference) can grant it. The LLM may only make a label
+    stricter, never looser, and may never answer outside the label set of the item type.
+    Likewise SUPPORTED needs paper text that was actually retrieved.
 
-    - Reference, VALID: allowed only if some check_reference call returned found=true and
-      suggestion=VALID. Otherwise use the suggestion of the last check_reference result
-      (METADATA_ERROR or FABRICATED), or FABRICATED if check_reference never gave a result.
+    - Reference, VALID or a label outside the reference labels (post-hoc v4, e.g. SUPPORTED):
+      VALID only if some check_reference call returned found=true and suggestion=VALID.
+      Otherwise the suggestion of the last check_reference result (METADATA_ERROR or
+      FABRICATED), or FABRICATED if check_reference never gave a result.
+    - Claim, a label outside the claim labels (post-hoc v4, e.g. VALID or FABRICATED):
+      UNSUPPORTED, also in the ablation.
     - Claim, SUPPORTED (only when retrieval tools are enabled): allowed only if get_abstract or
       search_paper returned content. Otherwise UNSUPPORTED.
     Every other verdict passes unchanged. Returns (verdict, note); note is None if unchanged.
     """
     v = (verdict or "").strip().upper()
-    if item_type == "reference" and v == "VALID":
+    shown = v or "(empty)"
+    if item_type == "reference" and (v == "VALID" or v not in allowed_labels("reference")):
+        reason = ("no confirmed match from check_reference" if v == "VALID"
+                  else "label not allowed for a reference item")
         if any(r["found"] and r["suggestion"] == "VALID" for r in facts["refs"]):
-            return v, None
+            new = "VALID"   # only the deterministic check grants VALID
+            return new, (None if v == new else f"{shown} -> VALID: {reason}; check_reference confirmed every field")
         if facts["refs"]:
             last = facts["refs"][-1]["suggestion"]
             new = last if last in ("METADATA_ERROR", "FABRICATED") else "FABRICATED"
-            return new, f"VALID -> {new}: no confirmed match from check_reference (last suggestion {last})"
-        return "FABRICATED", "VALID -> FABRICATED: check_reference never returned a result"
+            return new, f"{shown} -> {new}: {reason} (last check_reference suggestion {last})"
+        return "FABRICATED", f"{shown} -> FABRICATED: {reason}; check_reference never returned a result"
+    if item_type == "claim" and v not in allowed_labels("claim"):
+        return "UNSUPPORTED", f"{shown} -> UNSUPPORTED: label not allowed for a claim item"
     if item_type == "claim" and v == "SUPPORTED" and use_retrieval and not facts["content"]:
         return "UNSUPPORTED", "SUPPORTED -> UNSUPPORTED: get_abstract/search_paper returned no paper text"
     return v, None
