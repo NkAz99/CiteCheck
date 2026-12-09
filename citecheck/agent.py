@@ -236,8 +236,50 @@ def predict(item, use_retrieval=True, defence=True):
     return asyncio.run(_run(item, use_retrieval, defence))
 
 
+def show(res):
+    """A short readable summary of one result: verdict, evidence, tool calls, notes."""
+    lines = [f"Verdict:  {res['verdict']}", f"Evidence: {res['evidence']}"]
+    if res.get("guard"):  # the guard changes the verdict only; the evidence is still the model's own text
+        lines.append("          (the model's evidence for the verdict the guard overruled)")
+    lines += [f"Steps:    {res['steps']}", "Tool calls:"]
+    n = 0
+    for t in res["trace"]:
+        if "tool" in t:
+            n += 1
+            args = ", ".join(f"{k}={json.dumps(v, ensure_ascii=False)}" for k, v in t["args"].items())
+            pages = re.findall(r'"page": (\d+)', t["output"])  # search_paper passages carry page numbers
+            lines.append(f"  {n}. {t['tool']}({args[:160]})" + (f"  -> pages {', '.join(pages)}" if pages else ""))
+        elif "note" in t:
+            lines.append(f"  [defence] {t['note']}")
+        elif "guard" in t:
+            lines.append(f"  [guard]   {t['guard']}")
+    if n == 0:
+        lines.append("  (none)")
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    """Command line demo.
+      python -m citecheck.agent "<reference text>"
+      python -m citecheck.agent --claim "<claim text>" --paper <arXiv id>
+    Add --json for the full output with the trace."""
+    import argparse
+    ap = argparse.ArgumentParser(description="Check one reference or one claim with the CiteCheck agent.")
+    ap.add_argument("reference", nargs="*", help="the reference text (if --claim is not given)")
+    ap.add_argument("--claim", help="a claim about a cited paper (needs --paper)")
+    ap.add_argument("--paper", help="arXiv id of the cited paper, e.g. 2106.09685")
+    ap.add_argument("--json", action="store_true", help="print the full result with the trace as JSON")
+    args = ap.parse_args(argv)
+    if args.claim:
+        if not args.paper:
+            ap.error("--claim needs --paper <arXiv id>")
+        item = {"id": "demo", "type": "claim", "input": args.claim, "paper": args.paper}
+    else:
+        item = {"id": "demo", "type": "reference", "input": " ".join(args.reference) or
+                "Hu, E. J. et al. (2022). LoRA: Low-Rank Adaptation of Large Language Models. NeurIPS."}
+    res = predict(item)
+    print(json.dumps(res, indent=2, ensure_ascii=False) if args.json else show(res))
+
+
 if __name__ == "__main__":
-    # quick manual test: python -m citecheck.agent "Hu, E. J. et al. (2022). LoRA: ... ICLR."
-    demo = {"id": "demo", "type": "reference", "input": " ".join(sys.argv[1:]) or
-            "Hu, E. J. et al. (2022). LoRA: Low-Rank Adaptation of Large Language Models. NeurIPS."}
-    print(json.dumps(predict(demo), indent=2, ensure_ascii=False))
+    main()
