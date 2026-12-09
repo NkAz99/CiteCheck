@@ -23,7 +23,8 @@ item ──► agent loop (qwen2.5:7b via Ollama, ≤ 6 steps)
 - **Baseline:** the same model with a plain prompt (no tools, no retrieval, no loop): `citecheck/baseline.py`.
 - **Eval set:** 40 hand-labelled items in `eval/data/eval.jsonl`; rules in `eval/LABELLING_GUIDE.md`.
 - **Harness:** `eval/run.py` (predictions) and `eval/compare.py` (accuracy, bootstrap CIs, paired comparison).
-- **Security:** `security/injection.py` runs 6 prompt-injection attacks with and without the defence.
+- **Security:** `security/injection.py` runs the prompt-injection attacks (6 in the reported run, 9 since the post-hoc v2 test) with and without the defence.
+- **Verdict guard (post-hoc):** with the defence on, code checks the final verdict against the raw tool results. A reference can be VALID only if `check_reference` confirmed every field (found=true, suggestion VALID), and a claim can be SUPPORTED only if retrieval returned paper text; otherwise the verdict is made stricter. The model may make a verdict stricter, never looser.
 
 ## Results (40 items, qwen2.5:7b)
 
@@ -32,8 +33,17 @@ item ──► agent loop (qwen2.5:7b via Ollama, ≤ 6 steps)
 | Baseline (plain prompt) | 37.5% | [22.5, 52.5] |
 | **CiteCheck agent** | **82.5%** | [70.0, 92.5] |
 | Agent without retrieval (ablation) | 55.0% | [40.0, 70.0] |
+| *Post-hoc:* agent_v3 (initials filter + verdict guard) | 90.0% | [80.0, 97.5] |
+| *Post-hoc:* agent without retrieval, v3 | 67.5% | [52.5, 82.5] |
 
-Agent vs baseline: +45.0 points, 95% CI [+25.0, +65.0]; 21 items fixed, 3 broken. Prompt injection: 1/6 attacks worked without the defence, 0/6 with it. Details: `REPORT.pdf`, `results/RUN_NOTES.md`.
+Agent vs baseline: +45.0 points, 95% CI [+25.0, +65.0]; 21 items fixed, 3 broken.
+
+| Prompt injection | without defence | with defence |
+|---|---|---|
+| Reported run (A1-A6) | 1 / 6 | 0 / 6 |
+| *Post-hoc* v2 (A1-A9, with the verdict guard) | 2 / 9 | 1 / 9 (A9) |
+
+The main result stays **82.5%**; the rows marked post-hoc were run after it. A manual test after the reported runs found a reworded injection that got VALID for an invented reference; the post-hoc verdict guard now blocks it (A7), and the guard changed no verdict in the v3 eval (same labels as agent_v2). A9 (a fake erratum in an abstract) still works: the claim guard checks that text was retrieved, not what it says. Details: `REPORT.pdf`, `results/RUN_NOTES.md`, `docs/CHANGES_2026-12.md`.
 
 ## Setup (Windows, once)
 
@@ -53,8 +63,14 @@ Keep `ollama serve` running in another terminal.
 :: build the full-text index of the cited papers (downloads 15 arXiv PDFs)
 python -m citecheck.retrieval build
 
-:: one reference, as a demo
+:: one reference, as a demo (add --json for the full output with the trace)
 python -m citecheck.agent "Hu, E. J. et al. (2022). LoRA: Low-Rank Adaptation of Large Language Models. NeurIPS."
+
+:: one claim about a cited paper
+python -m citecheck.agent --claim "Li and Liang (2021) show that Prefix-Tuning updates 10% of the parameters." --paper 2101.00190
+
+:: the 5-case demo (VALID, METADATA_ERROR, FABRICATED, a claim, an injection the guard blocks)
+demo.bat
 
 :: evaluation
 python -m eval.run --system baseline --out results/baseline.jsonl
@@ -63,8 +79,11 @@ python -m eval.run --system agent --no-retrieval --out results/agent_no_retrieva
 python -m eval.compare results/baseline.jsonl results/agent.jsonl --out results/compare_baseline_vs_agent.md
 python -m eval.compare results/agent_no_retrieval.jsonl results/agent.jsonl --out results/ablation_retrieval.md
 
-:: prompt-injection test
-python -m security.injection
+:: prompt-injection test (--tag writes injection_<tag>.jsonl / injection_report_<tag>.md)
+python -m security.injection --tag v2
+
+:: offline unit test of the verdict guard (no Ollama, no network)
+python -m unittest tests.test_guard -v
 ```
 
 API responses are cached in `data/cache/`, so the eval can be repeated offline (`set CITECHECK_OFFLINE=1`).
@@ -73,7 +92,7 @@ API responses are cached in `data/cache/`, so the eval can be repeated offline (
 
 | Path | What it is |
 |---|---|
-| `citecheck/agent.py` | Agent loop, MCP client, injection defence |
+| `citecheck/agent.py` | Agent loop, MCP client, injection defence, verdict guard, CLI |
 | `citecheck/mcp_server.py` | MCP server with the tools |
 | `citecheck/compare_ref.py` | Field-by-field reference comparison |
 | `citecheck/sources.py` | arXiv, OpenAlex, DBLP and Crossref clients with cache |
@@ -81,4 +100,7 @@ API responses are cached in `data/cache/`, so the eval can be repeated offline (
 | `citecheck/baseline.py` | Plain-prompt baseline |
 | `eval/` | Eval set, labelling guide, runner, comparison |
 | `security/` | Injection attacks and test runner |
+| `tests/` | Offline unit test of the verdict guard |
+| `demo.bat` | 5-case demo |
+| `docs/CHANGES_2026-12.md` | Plain-language explanation of the post-hoc guard work |
 | `results/` | Prediction files and reports |
