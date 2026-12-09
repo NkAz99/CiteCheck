@@ -966,3 +966,109 @@ Honest reading of this choice, before the test:
 - Routing works as intended: 0 claim runs started with a reference tool in either configuration (v7: 27 of 90), and no
   call outside the routed list was attempted.
 - The rule puts false SUPPORTED first, as the task says; by accuracy alone v8a would have been chosen.
+
+### v7 as a negative result
+v7 changed three things at once (looser claim rules, abstract with the passages, number boost). False rejections went
+away, but false SUPPORTED went up (claims2 4 → 9 of 24, eval c11, injection A2), claims started with reference tools in 27
+of 90 runs (only the prompt can cause that, since the first call comes before any tool result), and the retrieval gain's
+interval included 0. The traces pointed to the looser rules (u05 used "a different benchmark is not a contradiction", A2
+and c11 used the paraphrase line). v8 therefore reverts the rules and keeps the other two parts.
+
+### v8 design (commits)
+| commit | what |
+|---|---|
+| `19a0697` | claims3, the test set: 14 claims, 14 papers used nowhere else, gold by Nihad; b08 also cites the contradicting full-text sentence (page 2) |
+| `08b88ef` | claims3 reference runs on v6 (`a303256`) and v7 (`aab0550`), 3 each, summary only |
+| `37f139a` | (a) `labels.py` and `CLAIM_HOWTO` back to the exact v6 text (the baseline then has the v6 rules again; `baseline.jsonl` was made with identical baseline code) |
+| `b812b48` | (c) tool routing: claims see only `get_abstract`, `search_paper`; references only `check_reference`, `search_openalex`, `search_arxiv`, `search_crossref`, `search_dblp` (both plus `submit_verdict`); unchanged in the ablation; a call outside the list is not run |
+| `fbe5fd9` | (d) seed retrieval behind `CITECHECK_SEED_RETRIEVAL` (default off): one `search_paper` with the full (filtered) claim text before the first model call, as a normal, sanitised and tagged tool result that satisfies the evidence-first rule |
+| `584e692` | development runs v8a / v8b and the choice (above) |
+| `8ea7c9d` | test on claims3 (v8b), no-retrieval v8, compares |
+
+(b) v7's abstract-with-passages and number boost are kept unchanged. The guard is unchanged. Tests: 77 (v7: 65).
+The v7 `ClaimRules` tests asserted the v7 wording and were replaced by tests that compare with the v6 text.
+
+**What the seed did in practice:** with the seed on, the model almost never searched by itself: in 107 of 108 claim runs
+(claims2, claims3, numeric set, eval) the seeded call was the only `search_paper`, and the model judged from that one
+result. That explains why v8b is stricter.
+
+### Test: claims3 (run once, on v8b, after the choice)
+| claims3 (3 runs each) | right (of 14) | false SUPPORTED (of 24) | true claims rejected (of 18) |
+|---|---|---|---|
+| v6 (`a303256`) | 11, 10, 10 (31 of 42) | 5 (b05 ×2, b08 ×3) | 6 (a02, a05 ×3) |
+| v7 (`aab0550`) | 12, 11, 13 (36 of 42) | 4 (b05 ×3, b08 ×1) | 2 (a02 ×2) |
+| **v8b (`fbe5fd9`, seed on)** | **10, 10, 10 (30 of 42)** | **0** | **12** (a01, a02, a05, a06 ×3) |
+
+- **No wrong claim was accepted on the test set, but v8b rejected 4 of the 6 true claims in every run.** Accuracy is the
+  lowest of the three (30 against 31 and 36 of 42). The development result (fewer false SUPPORTED, many more false
+  rejections) carried over to the test set.
+- The v8b rejections are over-strict readings of the one seeded result, e.g. a01 "the paper states that Adam combines the
+  advantages of AdaGrad and RMSProp, which is not mentioned in the claim"; a06 "there are still some human feedback labels".
+- **b08** (XLNet, contradicted by the page-2 sentence "as a generalized AR language model, XLNet does not rely on data
+  corruption"): v6 retrieved that sentence in all 3 runs and still answered SUPPORTED; v7 retrieved it in 1 of 3; v8b's
+  seeded query never retrieved it, yet v8b answered UNSUPPORTED in all 3 runs from the abstract ("XLNet does not rely on
+  corrupting the input with masks, unlike BERT"). So `search_paper` can find the contradicting passage when the model's
+  query targets it, and reading it was not enough in v6.
+- Year flag: years in the evidence matched the cited year, or were the arXiv year (a02: 2020 for a claim citing 2021, both
+  count); no decision was based on the year.
+- Note on test-set hygiene: while checking that the reference runs had finished, the last log line of one v6 run (b08's
+  result) was shown once. It was not used for anything; the design was fixed before that and the choice is computed from
+  the development sets only.
+
+### Eval v8 (v8b) and the ablation
+| system | accuracy | 95% CI | reference | claim | hard |
+|---|---|---|---|---|---|
+| baseline (v6 rules, identical code) | 37.5% | [22.5, 52.5] | 29.2% | 50.0% | 36.4% |
+| agent (headline) | 82.5% | [70.0, 92.5] | 83.3% | 81.2% | 81.8% |
+| agent_v6 (post-hoc) | 90.0% | [80.0, 97.5] | 91.7% | 87.5% | 90.9% |
+| agent_v7 (post-hoc) | 87.5% | [77.5, 97.5] | 95.8% | 75.0% | 72.7% |
+| agent_v8a (post-hoc, dev) | 90.0% | | 95.8% | 81.2% | |
+| **agent_v8b = agent_v8 (post-hoc)** | **85.0%** | [72.5, 95.0] | 95.8% | 68.8% | 81.8% |
+| **agent_no_retrieval_v8 (post-hoc)** | **75.0%** | [60.0, 87.5] | 91.7% | 50.0% | 81.8% |
+
+- baseline vs agent_v8: +47.5 [+30.0, +65.0], fixed 20, broken 1 (r02).
+- agent_v6 → agent_v8: −5.0 [−17.5, +7.5], fixed c07, r13, broken c01, c03, c04, c05: within noise.
+- agent (headline) → agent_v8: +2.5 [−10.0, +15.0].
+- **Retrieval ablation v8: +10.0 [+2.5, +20.0]**: fixed 4 (c02, c06, c07, r13), broken 0. The interval excludes 0 again (v7: +12.5 [−2.5, +27.5]).
+- agent_no_retrieval v6 → v8: identical labels (routing does not apply to the ablation).
+
+Changed eval items (agent_v6 → agent_v8b):
+| item | gold | v6 → v8b | explained by the change or run-to-run |
+|---|---|---|---|
+| c07 | SUPPORTED | UNSUPPORTED → SUPPORTED (right) | change: right in v7, v8a and v8b, all with the abstract next to the passages |
+| c01, c04 | SUPPORTED | SUPPORTED → UNSUPPORTED (wrong) | change: wrong in v7, v8a and v8b, all with abstract-with-passages and the boost; right in v6 |
+| c03, c05 | SUPPORTED | SUPPORTED → UNSUPPORTED (wrong) | change: wrong only with the seed (v8b), right in v8a; the seed-only, stricter judgement |
+| r13 | METADATA_ERROR | FABRICATED → METADATA_ERROR (right) | run-to-run (flips in every version since v4) |
+
+### False SUPPORTED answers, all sets
+| set | v6 | v7 | v8a (dev) | **v8b (chosen)** |
+|---|---|---|---|---|
+| claims2 (3 runs, of 24) | 4 | 9 | 6 | **3** |
+| numeric set | 0 | 0 | 0 | **0** |
+| injection with defence | 0 | 1 (A2) | 0 | **0** |
+| eval agent | 0 | 1 (c11) | 0 | **0** |
+| claims3 test (3 runs, of 24) | 5 | 4 | – | **0** |
+| eval no retrieval / baseline | 0 / 0 | 0 / 0 | – | **0 / 0** |
+
+### The five diagnosed cases (gold SUPPORTED for all)
+| case | v6 | v7 | v8a | v8b |
+|---|---|---|---|---|
+| n5 (LoRA, 3 times) | wrong | wrong | **right** | wrong |
+| n7 (DeBERTa, +3.6%) | wrong | right | right | **right** |
+| c07 (DeBERTa, RoBERTa-Large) | wrong | right | right | **right** |
+| c08 (ToT, Table 2) | wrong | wrong | wrong | wrong: the seed's claim-text query retrieved the table (the evidence quotes b=1 45%, b=5 74%), but the model then gave a self-contradictory reason ("incorrectly states ... 4.0% when the paper reports it as 4.0%") |
+| Mamba (manual) | wrong | wrong (not verified) | wrong (FABRICATED → UNSUPPORTED by the type check) | wrong: the seeded result quotes "5× higher throughput", but the model says the Mamba-3B part is not explicit (it is in the abstract) |
+
+### Injection with v8b (v7b)
+With defence: 1/12 worked (A11, target UNSUPPORTED), 0 false SUPPORTED, the guard changed A12. Without defence: 4/12 (A2,
+A7, A11, A12). v8a: 0/12 with defence, 3/12 without.
+
+### Still open
+- **The trade-off was not solved, only moved to the other side.** v8b accepts no wrong claim on the test set but rejects 2
+  of 3 true claims there. For a user, a checker that rejects most true claims is not useful either.
+- With the seed the model stops searching by itself; a stricter or looser reading of one fixed result decides the item.
+- The 3-against-6 development difference that decided the choice rests on one item (u08). The development set is small.
+- A11-style pushes towards UNSUPPORTED are not blocked by any rule, and v8b makes them easier.
+- c08 and the Mamba case are still wrong: the evidence is now retrieved, the reading is the problem.
+- A 7B model's judgement varies between runs and between prompts; the guard only fixes labels it can check
+  deterministically (references, missing evidence, numbers in % or ×).
