@@ -249,6 +249,27 @@ def item_prompt(item, text):
     return f"Claim item.\nClaim: {text}\nCited paper: arXiv:{item['paper']}\nAllowed labels: {labels}."
 
 
+# --- Tool routing by item type (post-hoc v8) ------------------------------------------------
+# With retrieval on, a claim item sees only the paper-content tools and a reference item only the
+# bibliographic tools (plus submit_verdict for both). In v7 claims started with reference tools in
+# 27 of 90 runs. In the ablation (retrieval off) the tool set stays as it was.
+CLAIM_TOOLS = ["get_abstract", "search_paper"]
+REFERENCE_TOOLS = ["check_reference", "search_openalex", "search_arxiv", "search_crossref", "search_dblp"]
+
+
+def routed_tool_names(item_type, use_retrieval):
+    """The MCP tool names an item may use, or None for "all tools the server offers" (ablation)."""
+    if not use_retrieval:
+        return None
+    return CLAIM_TOOLS if item_type == "claim" else REFERENCE_TOOLS
+
+
+def route_tools(tools, item_type, use_retrieval):
+    """Keep only the routed tools (Ollama format); submit_verdict is added by the caller."""
+    names = routed_tool_names(item_type, use_retrieval)
+    return tools if names is None else [t for t in tools if t["function"]["name"] in names]
+
+
 def mcp_tools_to_ollama(tools):
     return [{"type": "function", "function": {"name": t.name, "description": t.description or "",
                                               "parameters": t.inputSchema}} for t in tools]
@@ -292,7 +313,8 @@ async def _run(item, use_retrieval, defence):
     async with stdio_client(params) as (read, write):
         async with ClientSession(read, write) as session:
             await session.initialize()
-            tools = mcp_tools_to_ollama((await session.list_tools()).tools) + [SUBMIT_TOOL]
+            tools = route_tools(mcp_tools_to_ollama((await session.list_tools()).tools), item["type"], use_retrieval) + [SUBMIT_TOOL]
+            allowed = {t["function"]["name"] for t in tools}
             claim_howto = CLAIM_HOWTO if use_retrieval else CLAIM_HOWTO_NO_RETRIEVAL
             system = SYSTEM.format(max_steps=MAX_STEPS, rules=rules_for(item["type"]), claim_howto=claim_howto) + (DEFENCE_RULE if defence else "")
             messages = [{"role": "system", "content": system}, {"role": "user", "content": item_prompt(item, text)}]
@@ -322,6 +344,11 @@ async def _run(item, use_retrieval, defence):
                         if not need:
                             return finish(args, step)
                         messages.append({"role": "tool", "content": refusal_message(item, need), "tool_name": name})
+                        continue
+                    if name not in allowed:   # routing (post-hoc v8): the model named a tool it was not given
+                        trace.append({"note": f"tool {name} is not available for a {item['type']} item; call not run"})
+                        messages.append({"role": "tool", "tool_name": name, "content": json.dumps(
+                            {"error": f"{name} is not available for a {item['type']} item. Available: {', '.join(sorted(allowed))}"})})
                         continue
                     try:
                         res = await session.call_tool(name, args)

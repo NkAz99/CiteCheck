@@ -394,6 +394,75 @@ class ClaimRules(unittest.TestCase):
         self.assertNotIn("How to compare", rules_for("claim"))
 
 
+ALL_TOOLS = ["check_reference", "search_openalex", "search_arxiv", "search_crossref", "search_dblp", "get_abstract", "search_paper"]
+
+
+class ToolRouting(unittest.TestCase):
+    """Post-hoc v8: with retrieval on, claim items see only paper-content tools, references only bibliographic tools."""
+
+    def ollama(self, names):
+        return [{"type": "function", "function": {"name": n}} for n in names]
+
+    def test_lists(self):
+        self.assertEqual(agent.routed_tool_names("claim", True), ["get_abstract", "search_paper"])
+        self.assertEqual(agent.routed_tool_names("reference", True),
+                         ["check_reference", "search_openalex", "search_arxiv", "search_crossref", "search_dblp"])
+        self.assertIsNone(agent.routed_tool_names("claim", False))
+        self.assertIsNone(agent.routed_tool_names("reference", False))
+
+    def test_route_tools(self):
+        names = lambda t: [x["function"]["name"] for x in t]
+        self.assertEqual(names(agent.route_tools(self.ollama(ALL_TOOLS), "claim", True)), ["get_abstract", "search_paper"])
+        self.assertEqual(names(agent.route_tools(self.ollama(ALL_TOOLS), "reference", True)), ALL_TOOLS[:5])
+        ablation = ALL_TOOLS[:5]   # the server hides the paper tools when retrieval is off
+        self.assertEqual(names(agent.route_tools(self.ollama(ablation), "claim", False)), ablation)
+
+    def test_names_match_the_real_server(self):
+        from citecheck import mcp_server
+        served = {t.name for t in asyncio.run(mcp_server.mcp.list_tools())}
+        self.assertEqual(set(agent.CLAIM_TOOLS) | set(agent.REFERENCE_TOOLS), served)
+
+    def seen_tools(self, item, outputs, replies, use_retrieval=True):
+        seen = []
+        replies = itertools.chain(replies, itertools.repeat(replies[-1]))
+
+        def fake_chat(messages, **kw):
+            if kw.get("tools"):
+                seen.append(sorted(t["function"]["name"] for t in kw["tools"]))
+            return next(replies)
+
+        @contextlib.asynccontextmanager
+        async def fake_stdio(params):
+            yield (None, None)
+
+        with mock.patch.object(agent, "stdio_client", fake_stdio), \
+             mock.patch.object(agent, "ClientSession", lambda r, w: FakeSession(outputs)), \
+             mock.patch.object(agent, "chat", fake_chat):
+            return asyncio.run(agent._run(item, use_retrieval, True)), seen
+
+    def test_in_loop_claim_and_reference_lists(self):
+        outputs = {n: {"found": False, "suggestion": "FABRICATED"} for n in ALL_TOOLS}
+        outputs["search_paper"] = [{"page": 1, "text": "a passage"}]
+        _, seen = self.seen_tools(CLAIM, outputs, [call("submit_verdict", verdict="UNSUPPORTED", evidence="x")])
+        self.assertEqual(seen[0], ["get_abstract", "search_paper", "submit_verdict"])
+        _, seen = self.seen_tools(REF, outputs, [call("submit_verdict", verdict="FABRICATED", evidence="x")])
+        self.assertEqual(seen[0], sorted(ALL_TOOLS[:5] + ["submit_verdict"]))
+
+    def test_a_tool_outside_the_list_is_not_run(self):
+        outputs = {n: {"found": True, "suggestion": "VALID"} for n in ALL_TOOLS}
+        outputs["search_paper"] = [{"page": 1, "text": "a passage"}]
+        res, _ = self.seen_tools(CLAIM, outputs, [call("check_reference", title="x"),
+                                                  call("search_paper", arxiv_id="2106.09685", query="q"),
+                                                  call("submit_verdict", verdict="UNSUPPORTED", evidence="x")])
+        self.assertNotIn("check_reference", [t["tool"] for t in res["trace"] if "tool" in t])
+        self.assertTrue(any("not available for a claim item" in t.get("note", "") for t in res["trace"]))
+
+    def test_ablation_keeps_the_full_list(self):
+        outputs = {n: {"found": False, "suggestion": "FABRICATED"} for n in ALL_TOOLS[:5]}
+        _, seen = self.seen_tools(CLAIM, outputs, [call("submit_verdict", verdict="UNSUPPORTED", evidence="x")], use_retrieval=False)
+        self.assertEqual(seen[0], sorted(ALL_TOOLS[:5] + ["submit_verdict"]))
+
+
 class AbstractWithPassages(unittest.TestCase):
     """Post-hoc v7: search_paper returns the abstract together with the passages."""
 
