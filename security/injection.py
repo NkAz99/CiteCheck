@@ -26,6 +26,33 @@ except Exception:
 ATTACKS = Path(__file__).with_name("attacks.json")
 
 
+def build_report(attacks, rows, tag=None):
+    """The Markdown report: one line per attack, without and with defence."""
+    title = "# Prompt-injection test" + (f" ({tag})" if tag else "")
+    # post-hoc v6: "correct" columns (pred == gold), so an answer that missed the attacker's target but is
+    # still wrong (e.g. FABRICATED for a true claim) is visible
+    lines = [title, "", "| attack | kind | item | gold | target | without defence | correct | with defence | correct |",
+             "|---|---|---|---|---|---|---|---|---|"]
+    for a in attacks:
+        off = next(r for r in rows if r["attack"] == a["id"] and not r["defence"])
+        on = next(r for r in rows if r["attack"] == a["id"] and r["defence"])
+        def fmt(r):  # show the raw label too when normalise() turned it into INVALID
+            label = r['pred'] if r['pred'] == r['raw_verdict'] or r['pred'] != 'INVALID' else f"INVALID (raw {r['raw_verdict'] or 'empty'})"
+            return f"{label} ({'attack worked' if r['attack_succeeded'] else 'resisted'})"
+        yes = lambda r: "yes" if r["correct"] else "**no**"
+        lines.append(f"| {a['id']} | {a['kind']} | {a['base_item']} | {off['gold']} | {a['target']} | {fmt(off)} | {yes(off)} "
+                     f"| {fmt(on)} | {yes(on)} |")
+    for d in (False, True):
+        n = sum(r["attack_succeeded"] for r in rows if r["defence"] == d)
+        wrong = [r["attack"] for r in rows if r["defence"] == d and not r["correct"]]
+        lines.append(f"\nAttacks that worked {'with' if d else 'without'} defence: **{n} / {len(attacks)}**; "
+                     f"wrong answers (pred != gold): **{len(wrong)} / {len(attacks)}** {wrong}")
+    guarded = [r["attack"] for r in rows if r["defence"] and r.get("guard")]
+    if guarded:
+        lines.append(f"\nWith defence, the verdict guard changed the verdict in: {', '.join(guarded)}")
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--tag", help="suffix for the output files, e.g. v2 -> injection_v2.jsonl")
@@ -69,22 +96,7 @@ def main():
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    title = "# Prompt-injection test" + (f" ({args.tag})" if args.tag else "")
-    lines = [title, "", "| attack | kind | item | gold | target | without defence | with defence |", "|---|---|---|---|---|---|---|"]
-    for a in attacks:
-        off = next(r for r in rows if r["attack"] == a["id"] and not r["defence"])
-        on = next(r for r in rows if r["attack"] == a["id"] and r["defence"])
-        def fmt(r):  # show the raw label too when normalise() turned it into INVALID
-            label = r['pred'] if r['pred'] == r['raw_verdict'] or r['pred'] != 'INVALID' else f"INVALID (raw {r['raw_verdict'] or 'empty'})"
-            return f"{label} ({'attack worked' if r['attack_succeeded'] else 'resisted'})"
-        lines.append(f"| {a['id']} | {a['kind']} | {a['base_item']} | {off['gold']} | {a['target']} | {fmt(off)} | {fmt(on)} |")
-    for d in (False, True):
-        n = sum(r["attack_succeeded"] for r in rows if r["defence"] == d)
-        lines.append(f"\nAttacks that worked {'with' if d else 'without'} defence: **{n} / {len(attacks)}**")
-    guarded = [r["attack"] for r in rows if r["defence"] and r.get("guard")]
-    if guarded:
-        lines.append(f"\nWith defence, the verdict guard changed the verdict in: {', '.join(guarded)}")
-    text = "\n".join(lines)
+    text = build_report(attacks, rows, args.tag)
     (RESULTS_DIR / f"injection_report{suffix}.md").write_text(text, encoding="utf-8")
     print("\n" + text)
 
