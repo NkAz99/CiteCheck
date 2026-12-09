@@ -31,7 +31,7 @@ def load(path):
     return {r["id"]: r for r in map(json.loads, Path(path).read_text(encoding="utf-8").splitlines()) if r}
 
 
-def group_lines(name, runs):
+def group_lines(name, runs, ids=True):
     """Accuracy and false SUPPORTED answers of each run in one group."""
     lines = [f"| {name} run | accuracy | false SUPPORTED (wrong claim accepted) | false UNSUPPORTED (true claim rejected) |",
              "|---|---|---|---|"]
@@ -40,7 +40,10 @@ def group_lines(name, runs):
         right = sum(r["correct"] for r in rows)
         fs = [r["id"] for r in rows if r["gold"] == "UNSUPPORTED" and r["pred"] == "SUPPORTED"]
         fu = [r["id"] for r in rows if r["gold"] == "SUPPORTED" and r["pred"] != "SUPPORTED"]
-        lines.append(f"| r{k} | {right}/{len(rows)} ({right / len(rows):.1%}) | {len(fs)} {fs} | {len(fu)} {fu} |")
+        if not ids:  # counts only (summary-only mode)
+            fs, fu = len(fs) * [None], len(fu) * [None]
+        shown = (lambda x: f" {x}") if ids else (lambda x: "")
+        lines.append(f"| r{k} | {right}/{len(rows)} ({right / len(rows):.1%}) | {len(fs)}{shown(fs)} | {len(fu)}{shown(fu)} |")
     return lines
 
 
@@ -76,6 +79,8 @@ def main():
     ap.add_argument("--title", default="Repeated runs")
     ap.add_argument("--set", help="the item file, to show the year each claim cites (run rows do not store the text)")
     ap.add_argument("--out")
+    ap.add_argument("--summary-only", action="store_true",
+                    help="only the per-run lines, no per-item table (post-hoc v8: for the claims3 test set)")
     args = ap.parse_args()
     before = [load(p) for p in args.before]
     after = [load(p) for p in args.after]
@@ -86,9 +91,15 @@ def main():
                 r["input"] = inputs.get(i, "")
     ids = list(before[0])
     lines = [f"# {args.title}", "", "Files: " + ", ".join(args.before + args.after), ""]
-    lines += group_lines("before" if after else "", before) + [""]
+    lines += group_lines("before" if after else "", before, not args.summary_only) + [""]
     if after:
-        lines += group_lines("after", after) + [""]
+        lines += group_lines("after", after, not args.summary_only) + [""]
+    if args.summary_only:
+        text = "\n".join(lines) + "\n"
+        print(text)
+        if args.out:
+            Path(args.out).write_text(text, encoding="utf-8")
+        return
     head = "| item | gold | before (runs) | right |" + (" after (runs) | right |" if after else "") + " notes |"
     lines += [head, "|---" * (head.count("|") - 1) + "|"]
     for i in ids:
