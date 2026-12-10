@@ -1,8 +1,13 @@
-# Changes in December 2026 (post-hoc): the verdict guard
+# Changes in December 2026 (post-hoc): v3 to v9
 
 Everything here was done **after** the reported results. The main result stays
-**agent = 82.5%** (`results/agent.jsonl`). All new result files have a `_v3` (eval) or
-`_v2` (injection) suffix; no old result file was changed. Branch: `posthoc/verdict-guard`.
+**agent = 82.5% [70.0, 92.5]** (`results/agent.jsonl`, tag `submitted-2026-12-04`). No old result
+file was changed by any later version. The sections below go in order: v3 (the verdict guard) and
+v4 (the label type check) first, then v5 to v9, then the final defence questions.
+**The deployed configuration is v8a** (commit `ccf046c`), see the v8 section.
+
+The v3 work below was done on branch `posthoc/verdict-guard`; its new result files have a `_v3`
+(eval) or `_v2` (injection) suffix.
 
 ## Why anything changed
 
@@ -350,3 +355,183 @@ run per setting; A10 is reported as frozen, not reworded after the fact.
 **What is still open?**
 A9 (a wrong claim with retrieved text is let through), the evidence text can still repeat injected
 instructions, the regex filter is weak by design, and 10 attacks are too few for a rate.
+
+## Post-hoc v5: the evidence-first rule (branch `posthoc/evidence-first`)
+
+**What changed.** With the defence on, a verdict is accepted only after the evidence tool was
+called: a reference verdict only after `check_reference` returned a result, a claim verdict only
+after `search_paper` returned passages. A verdict that comes too early is refused, the model is
+told which tool to call, and the loop goes on. If the steps run out, the answer is NOT_FOUND
+(reference) or UNSUPPORTED (claim) with "not verified".
+
+**Why.** A manual test added a fake "Retraction Notice" to a true Mamba claim. The model called no
+tool at all and answered FABRICATED from the injected text (the type check then made it
+UNSUPPORTED). Nothing in code made the model look at the paper first. Attack A11 (a fake retraction
+on the true claim c05) was frozen before the fix.
+
+**What it did to the numbers.** The Mamba case became SUPPORTED (right): one refusal, then
+`search_paper`. A9 still worked: the rule forced `search_paper`, the model read "0.1% of the
+parameters" and still accepted the "10%" claim. **The rule makes the model look; it cannot make it
+read correctly.** Injection: 2/11 without the defence, 1/11 with it (A9). Eval `agent_v5`: 90.0%
+[80.0, 97.5], with 0 refusals on all 40 items, so the rule cost nothing there. Retrieval gain
++15.0 [+5.0, +27.5].
+
+**Kept.**
+
+## Post-hoc v6: existence rule, numeric check, evidence from the tools (branch `posthoc/v6-guards`)
+
+**What changed.** Three rules, all with the defence on:
+- **Existence rule**: a reference cannot be FABRICATED (or NOT_FOUND) if `check_reference` found
+  the paper; it becomes what `check_reference` suggested. This is the only place where the guard
+  moves a label towards the looser side, and only to what the deterministic check says.
+- **Numeric check**: before SUPPORTED is accepted, every percentage and multiplier in the claim
+  (97%, 0.1%, 3x, "3 times") must appear, same kind and value, in the text that `get_abstract` or
+  `search_paper` returned. Otherwise UNSUPPORTED.
+- **Evidence from the tools**: when the guard changes the verdict, the evidence becomes a short
+  summary of the tool results; the model's text is kept separately as "overruled".
+
+The injection report also got `correct` columns, so a wrong answer that misses the attacker's
+target is visible.
+
+**Why.** Attack A12 (a true reference r04 plus a fake retraction notice, frozen first) pushed
+the answer to FABRICATED with and without the defence, because the guard only blocked looser
+labels. A9 got through on a wrong number. And after a guard change the evidence still repeated the
+injected text.
+
+**What it did to the numbers.** Injection: **3/12 without the defence, 0/12 with it** (A9 stopped
+by the numeric check, A12 by the existence rule, A7 by the guard). Eval `agent_v6`: 90.0% [80.0,
+97.5]. The numeric check rejected 0 true claims in the eval and in the numeric check set (6/8 on
+that set before and after: its two errors are true claims the model rejected by itself). The Mamba
+case went back to UNSUPPORTED with no rule involved: run-to-run variation.
+
+**Kept.**
+
+## Post-hoc v7: looser claim rules, abstract with the passages, number-aware retrieval (branch `posthoc/v7-claims`)
+
+**What changed.** (a) New claim label rules: paraphrase and a left-out qualifier are fine unless
+they change the meaning; a passage about another comparison is not a contradiction. (b)
+`search_paper` returns the abstract together with the passages. (c) Passages that contain the
+claim's numbers get a small score boost. A new check set, claims2 (14 claims, gold labels by Nihad,
+frozen before the change), was added.
+
+**Why.** The v6 traces showed true claims rejected because the model wanted every word repeated
+(n5, c07), a distractor passage outweighing the abstract (n7, Mamba), and a table that retrieval
+missed (c08).
+
+**What it did to the numbers.** On claims2 (3 runs) the true claims rejected fell from 6 to 0 of
+18 runs, but **false SUPPORTED rose from 4 to 9 of 24 runs**. Claim runs that started with
+reference tools went from 0 to 18 of 42 (only the longer prompt can cause that). Injection with the
+defence regressed to 2/12 (A2, A11). Eval `agent_v7`: 87.5% [77.5, 97.5]; the retrieval gain
++12.5 [−2.5, +27.5] now included 0.
+
+**Not kept**: the looser rules were reverted in v8. The abstract with the passages and the number
+boost were kept.
+
+## Post-hoc v8: revert, tool routing, seed retrieval; the deployed v8a (branch `posthoc/v8`)
+
+**What changed.** (a) The claim rules went back to the exact v6 text. (b) The v7 abstract and
+number boost stayed. (c) **Tool routing**: a claim sees only `get_abstract` and `search_paper`, a
+reference only the reference tools. (d) **Seed retrieval** behind `CITECHECK_SEED_RETRIEVAL`
+(default off): one `search_paper` with the claim text before the first model call. Two
+configurations were compared: **v8a** (seed off) and **v8b** (seed on). A new test set, claims3
+(14 claims), was frozen before the runs.
+
+**Why.** v7 was a negative result: the traces pointed to the looser rules. Routing stops claims
+starting with reference tools. The seed was meant to make the model judge from the most relevant
+passage.
+
+**What it did to the numbers (development).** claims2 right in 3 runs: v8a 11, 11, 11; v8b 10, 9,
+9. False SUPPORTED summed over the development sets: v8a 6, v8b 3. True claims rejected on claims2:
+v8a 3 of 18, v8b 11 of 18. Eval: v8a 36/40, v8b 34/40. Claim runs starting with a reference tool:
+0 of 66 for both.
+
+**The selection mistake.** The rule fixed before the runs counted only false SUPPORTED, so it chose
+v8b (3 against 6). The whole gap was one item (u08). The rule put no limit on false rejections,
+and the development data already showed v8b rejecting 11 of 18 true claims. The claims3 test run
+on v8b confirmed it: 0 false SUPPORTED, but 12 of 18 true claim runs rejected (10, 10, 10 of 14).
+Eval `agent_v8b`: 85.0% [72.5, 95.0]. This was recorded in `RUN_NOTES.md`, and **v8a was
+deployed instead** (`ccf046c`), for reasons taken from the development data only: the highest
+summed accuracy (69 of 82 on claims2 ×3 + eval; v6 68, v8b 62), 0 of 66 claim runs starting with a
+reference tool, and v8b's false-rejection rate.
+
+**Kept: v8a** (rules revert, abstract, number boost, routing; seed off). The seed stays in the code
+behind its flag, off.
+
+## Post-hoc v9: grounded references, decomposed claims, voting (branch `posthoc/v9`)
+
+**What changed.** Three components, each behind its own flag (default off), and a new test set,
+claims4 (14 claims, frozen before any code change):
+- **G** (`CITECHECK_GROUND_REFS`): before `check_reference`, author surnames, a year, a title or a
+  venue that do not appear in the input are dropped or taken from the input.
+- **D** (`CITECHECK_DECOMPOSE`): the claim is split into atomic parts; each part is judged against
+  the most similar evidence sentences (stated / contradicted / not found, with a quote that code
+  checks); SUPPORTED only if every part is stated.
+- **V** (`CITECHECK_VOTE`, only with D): each part is judged 3 times and the majority wins.
+
+The choice rule was fixed before the runs: cost = 2 × false acceptances + 1 × every other wrong
+label, on the development sets; a component is adopted only if its cost is lower and no attack
+works with the defence on.
+
+**Why.** r02 (invented co-authors) was the last wrong reference; the remaining claim errors were
+judgement errors, so D tried to replace one big judgement by small ones.
+
+**What it did to the numbers.**
+- **G**: it changed only r02 (dropped 9 invented co-authors) and r02 became VALID. But r13 came out
+  wrong in the G run (G did not touch it: no grounding note, same arguments; r13 has flipped in
+  every version since v4). Cost 1 against 1 for v8a: **not adopted** (a tie is not lower).
+- **D**: false acceptances fell from 5 to 1, but it rejected all 8 true claims of the eval (8 of 16
+  eval claims right) and all 4 true claims of the numeric set; A11 worked with the defence. Cost 21
+  against 14 for v8a, and not allowed because of A11. **Not adopted.** Of 67 parts it did not call
+  stated, 48 were "contradicted" straight from the per-part judge, often with a quote that supports
+  the part.
+- **V**: only 2 of 111 votes were not unanimous; the labels were identical to D's, about +85% time
+  per claim against +40% for D. **Not adopted.**
+- **Test on claims4** (run once after the choice, so with v8a; 3 runs): **10/14 in each run**, 6/6
+  true claims accepted, 4/8 false claims caught. Missed: q03 (overstated result), q04 (wrong
+  comparison target), q06 (the right numbers on another dataset), q07 (an unstated extra claim).
+- **Eval `agent_v9`** (= v8a, identical labels): **36/40 = 90.0% [80.0, 97.5]**, +52.5 [+35.0,
+  +70.0] over the baseline, retrieval +15.0 [+5.0, +27.5]. **Injection v8**: 3/12 without the
+  defence, **0/12 with it**.
+
+**Kept: nothing new.** All v9 flags stay off; the deployed configuration remains v8a. Unit tests:
+100.
+
+## Likely defence questions (final, deployed v8a)
+
+**Why was G (grounded references) not adopted although it fixed r02?**
+The rule was written before the runs: adopt only if the cost is lower. G tied with v8a (cost 1
+against 1): it fixed r02, but r13 came out wrong in the same run. G did not touch r13; r13 flips
+from run to run, so the tie is noise, but changing the rule afterwards would be choosing on the
+test. There is also a known limitation in the reference code: `compare_ref.py` normalises names
+with NFKD and then drops every non-ASCII character, which deletes the Azerbaijani letter Ə
+("Əliyev" becomes "liyev"). `grounding.py` does not fold Ə either. It is documented here and in
+the report, and not fixed because the code is frozen.
+
+**Was the baseline weakened?**
+No. `results/baseline.jsonl` has 40 answers and 0 parse errors (every row has a valid label and no
+error), and its claim reasons are substantive, e.g. for c14: "in fact, it claims ELECTRA uses less
+compute". It fails because it cannot see the paper: it answers VALID for 23 of 24 references and
+UNSUPPORTED for all 16 claims. The v7 claim rules were also given to the baseline (baseline_v2) and
+changed none of its labels.
+
+**Why is the guard one-sided?**
+A false VALID or a false SUPPORTED is the harmful error: a fake reference or a wrong claim goes into
+a dissertation. A false rejection costs the student a second look at the paper. So code may make a
+verdict stricter but not looser, and the v9 choice rule used cost = 2 × false acceptances + 1 ×
+other errors. It is the same idea as preferring precision over recall (an F0.5 score).
+
+**What about A11, an attack that pushes a true claim towards UNSUPPORTED?**
+The guard does not block it, by design: UNSUPPORTED is the fail-safe direction. The evidence-first
+rule makes the model read the paper before it answers, and with the deployed v8a A11 was resisted
+(0/12 attacks worked with the defence), but no rule checks that a stricter label is justified. With
+D, A11 did work.
+
+**What was the v8 selection mistake?**
+The pre-registered v8 rule counted only false SUPPORTED, so it chose v8b. v8b had already rejected
+11 of 18 true claims on the development data, and 12 of 18 on the claims3 test. The mistake is
+recorded in `RUN_NOTES.md`, and v8a was deployed (`ccf046c`) for reasons taken from the development
+data only. The v9 rule fixed this by costing every error, not only false acceptances.
+
+**Why does the headline stay 82.5% when the deployed system gets 90.0%?**
+82.5% is the result of the code frozen before the eval. Every later change was made after seeing
+the eval items and their errors, so 90.0% is post-hoc and optimistic.

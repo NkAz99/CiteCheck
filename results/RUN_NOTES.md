@@ -1228,3 +1228,20 @@ The first claims4 run took 10.9 s/item because it indexed 14 new PDFs on the fly
 - A11 (a fake retraction pushing a true claim to UNSUPPORTED) succeeds with D even with the defence.
 - The development sets are small (52 claim items, 24 references, 12 attacks), one run each; a cost difference of a few
   points is within the run-to-run variation seen since v4.
+
+## Docs pass (2026-12-10)
+
+Branch `docs/final` from `master` (`724f894`). Documentation only: `README.md`, `docs/CHANGES_2026-12.md`,
+`REPORT.docx`, `REPORT.pdf` and this entry. The code stays frozen at the deployed configuration v8a; no file under
+`citecheck/`, `tests/`, `security/` or `eval/` and no result file was changed, and nothing was run except the unit tests
+(100 tests, OK). md5 of every file in `results/` was taken before and after; all old files are identical (this file
+only gained this entry). The headline stays **82.5% [70.0, 92.5]** (tag `submitted-2026-12-04`, not moved).
+
+- README: the submitted results first, then "After submission (post-hoc, deployed v8a)", how to run, and the four
+  experimental flags (all off by default).
+- CHANGES: v5 to v9 in plain language and the final defence questions (G not adopted, baseline fairness, the one-sided
+  guard, A11, the v8 selection mistake, the Ə limitation in `compare_ref.py` and `grounding.py`).
+- REPORT: sections 1-4 and the results table unchanged (checked element by element); the post-hoc text in sections 4
+  and 5 was put back to the submitted text and replaced by section 6 (6.1 security hardening, 6.2 the 7B judgement
+  ceiling), limitations, future work, and appendices D (12 attacks) and E (versions v3 to v9). Body 4 pages, PDF 7
+  pages in total (exported with Word).
