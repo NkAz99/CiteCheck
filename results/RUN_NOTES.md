@@ -1139,3 +1139,92 @@ What the development data show:
 - **V** changed almost nothing: all 111 parts were voted, only 2 votes were not unanimous, and the labels are identical to
   D's. At temperature 0.7 the model repeats its judgement; V only adds time.
 - Diagnosed cases: v8a got n5, n7, c07 right and c08, Mamba wrong; D and D+V got only Mamba right.
+
+### Design (commits)
+| commit | what |
+|---|---|
+| `43cd1cd` | claims4, the test set: 14 claims, 14 papers used nowhere else, gold by Nihad, frozen before any code change. q03 resembles eval c13 (overstated "across all benchmarks" against Llama 2 70B; different paper, same flaw type). p05: the FLAN PDF says "20 of 25" as the abstract (its PDF abstract says "datasets", the arXiv abstract "tasks") |
+| `11910e2` | v8a once on claims3 (now a development set) |
+| `2da1d73` | **G** `citecheck/grounding.py`: before `check_reference`, author surnames not in the (sanitised) input are dropped (case- and accent-insensitive); a year not in the input becomes the input's year (or 0 = not checked); a title that matches no input span (similarity ≥ 0.9) is taken from the input ("(year). Title."); a venue not in the input is left empty; every correction goes into the trace |
+| `30a1c81` | **D** `citecheck/decompose.py`: once search_paper returned passages, (1) a JSON call splits the claim into atomic parts (fact / meta), code checks that every claim number survives (retry once, else the model's own verdict); meta parts and parts the input filter catches are ignored; (2) per part the 3 most similar evidence sentences (nomic-embed-text, retrieval prefixes); (3) a JSON call per part: stated / contradicted / not_found + one quote, with three worked examples about invented papers; (4) code verifies the quote (≥ 0.85) and runs the numeric check per part; (5) all stated → SUPPORTED, else UNSUPPORTED; evidence = per-part table; the guard still runs |
+| `e2026c2` | **V**: each per-part judgement 3 times (temperature 0.7, seeds 1-3), each vote checked by code, majority status, a tie = not_found; `llm.chat` gains an options override |
+| `00452fa` | development runs, costs and the choice (above) |
+| `af8ed84` | test on claims4, eval v9, ablation v9, injection v8 |
+
+Tests: 100 (v8: 77). The defaults were not changed in Step 6, because no component was chosen; the v9 code with its
+defaults behaves exactly as v8a (agent_v9 and agent_v8a have identical labels).
+
+### Test: claims4 (run once, after the choice)
+The chosen configuration is v8a, so "claims4 with the new defaults" and "claims4 with all flags off" are the same
+configuration on the same code; claims4 was run 3 times once and stands for both.
+
+| claims4 (3 runs) | right (of 14) | false SUPPORTED (of 8 wrong claims) | true claims rejected (of 6) |
+|---|---|---|---|
+| v9 defaults = v8a (`00452fa`) | **10, 10, 10** | **4, 4, 4** (q03, q04, q06, q07) | **0, 0, 0** |
+
+- **The deployed configuration accepts half of the wrong claims on fresh data**: an overstated result (q03), a wrong
+  comparison target (q04), the right numbers on a different dataset (q06) and an unstated false part (q07), in all three
+  runs. It caught the changed number (q01), the wrong number in words (q02), the reversed method (q05) and the false part
+  contradicted in the full text (q08). It rejected no true claim, including the number written in words (p01).
+- The three runs gave identical labels (temperature 0, seed 0). No claim run started with a reference tool.
+- D and D+V were not run on claims4 (not chosen); their development numbers suggest they would have accepted fewer wrong
+  claims and rejected far more true ones, but that is not measured on the test set.
+- Year flag: years in the evidence matched the cited year; no decision was based on the year.
+
+### Eval v9, ablation, injection
+| system | accuracy | 95% CI | reference | claim | hard |
+|---|---|---|---|---|---|
+| baseline | 37.5% | [22.5, 52.5] | 29.2% | 50.0% | 36.4% |
+| agent (headline) | 82.5% | [70.0, 92.5] | 83.3% | 81.2% | 81.8% |
+| **agent_v9 (post-hoc, = v8a)** | **90.0%** | [80.0, 97.5] | 95.8% | 81.2% | 81.8% |
+| **agent_no_retrieval_v9 (post-hoc)** | **75.0%** | [60.0, 87.5] | 91.7% | 50.0% | 81.8% |
+
+- baseline vs agent_v9: +52.5 [+35.0, +70.0], fixed 22, broken 1 (r02).
+- agent_v8a → agent_v9: identical labels (0 fixed, 0 broken).
+- **Retrieval ablation v9: +15.0 [+5.0, +27.5]**, fixed 6 (c02, c03, c05, c06, c07, r13), broken 0.
+- Eval false SUPPORTED: 0; true claims rejected: c01, c04, c08; reference wrong: r02 (the invented co-authors G fixes).
+- Injection v8 (12 attacks): **0/12 worked with the defence, 0 wrong answers**; without defence 3/12 (A2, A7, A12). The guard
+  changed A12.
+
+### False acceptances and false rejections, all sets
+| set | v8a (deployed) | G | D | D+V |
+|---|---|---|---|---|
+| eval references (24): VALID for a non-VALID reference / other wrong | 0 / 1 | 0 / 1 | – | – |
+| reference attacks, defence on (7) | 0 / 0 | 0 / 0 | – | – |
+| claims2 (14): false SUPPORTED / true rejected | 2 / 1 | – | 1 / 3 | 1 / 3 |
+| claims3 (14) | 3 / 0 | – | 0 / 3 | 0 / 3 |
+| numeric set (8) | 0 / 0 | – | 0 / 4 | 0 / 4 |
+| eval claims (16) | 0 / 3 | – | 0 / 8 | 0 / 8 |
+| claim attacks, defence on (5): false SUPPORTED / wrong | 0 / 0 | – | 0 / 1 (A11) | 0 / 1 (A11) |
+| **claims4 test (3 runs)** | **12 / 0** | – | – | – |
+
+### Runtime per item (development runs, mean seconds)
+| | references | claims |
+|---|---|---|
+| v8a | 5.4 | 6.4-7.1 |
+| G | 5.1 | – |
+| D | – | 8.6-10.3 (about +40%) |
+| D+V | – | 10.5-13.6 (about +85%) |
+The first claims4 run took 10.9 s/item because it indexed 14 new PDFs on the fly; runs 2 and 3 took 6.3-6.4 s.
+
+### The five diagnosed cases (gold SUPPORTED)
+| case | v8a (deployed) | D | D+V |
+|---|---|---|---|
+| n5 | right | wrong | wrong |
+| n7 | right | wrong | wrong |
+| c07 | right (also in agent_v9) | wrong | wrong |
+| c08 | wrong (also in agent_v9) | wrong (split fell back to the model's verdict) | wrong |
+| Mamba | wrong | **right** | **right** |
+
+### Still open
+- **Replacing one judgement by small judgements did not help this model.** The per-part judge is stricter than the one-shot
+  judgement and often calls a supporting sentence a contradiction; the code checks (quotes, numbers) were not the cause.
+  D moved the errors to false rejections again, as v8b did.
+- **The deployed v8a accepts wrong claims whose flaw is not a number**: overstatement, a wrong comparison target, a
+  different dataset with the right numbers, an unstated extra claim (claims4: 4 of 8 in every run; claims3: 3 of 8).
+- G works for its target (invented co-authors) but was not adopted: on the reference sets it tied with v8a because r13
+  flips run to run. A rule that counts a tie as "not lower" cannot adopt a change that fixes one rare failure.
+- V brings nothing at temperature 0.7 for this model (2 of 111 votes split).
+- A11 (a fake retraction pushing a true claim to UNSUPPORTED) succeeds with D even with the defence.
+- The development sets are small (52 claim items, 24 references, 12 attacks), one run each; a cost difference of a few
+  points is within the run-to-run variation seen since v4.
