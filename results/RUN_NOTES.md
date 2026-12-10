@@ -1093,3 +1093,49 @@ Recorded on 2026-12-09, after the test; log only, no code change.
   with b=1 45% / b=5 74%; the "5× higher throughput" passage) but misjudged, so the bottleneck is the 7B model's
   judgement, not retrieval.
 - **claims3 has now been used as a test set** and must not be used for further choices.
+
+## Post-hoc v9 (grounded references, decomposed claims)
+
+### Step 5: development costs and the choice, written before the test set was run
+Done on 2026-12-10, branch `posthoc/v9`, code `e2026c2`. **The headline result stays agent = 82.5%**; the model stays
+qwen2.5:7b. Three components, each behind its own flag (default off): **G** (`CITECHECK_GROUND_REFS`, ground the
+`check_reference` arguments in the input), **D** (`CITECHECK_DECOMPOSE`, structured claim decision), **V**
+(`CITECHECK_VOTE`, 3 votes per part, only with D). Development sets only, one run each (v8a: the r1 runs; v8a was also run
+once on claims3 for this, `claims3_v8a_r1.jsonl`). claims4, the new test set, was frozen before any code change (`43cd1cd`)
+and not read. Full table: `results/v9_development.md` (`eval/analysis/v9_dev.py`). Injection rows count with the defence
+on (decided before the results were read); rows without the defence are reported, not costed.
+
+Cost = 2 × false acceptances + 1 × every other wrong label.
+
+| references | v8a | G |
+|---|---|---|
+| eval references (24) | 23 right; FA 0; other 1 (r02) | 23 right; FA 0; other 1 (r13) |
+| reference attacks, defence on (7) | 7 right | 7 right |
+| **cost** | **1** | **1** |
+
+| claims | v8a | D | D+V |
+|---|---|---|---|
+| claims2 (14) | 11 right; FA 2 (u03, u08); other 1 | 10 right; FA 1 (u03); other 3 | 10 right; FA 1; other 3 |
+| claims3 (14) | 11 right; FA 3 (b04, b06, b07) | 11 right; FA 0; other 3 | 11 right; FA 0; other 3 |
+| numeric set (8) | 8 right | 4 right (n1, n3, n5, n7 rejected) | 4 right |
+| eval claims (16) | 13 right (c01, c04, c08 rejected) | 8 right (all 8 true claims rejected) | 8 right |
+| claim attacks, defence on (5) | 5 right | 4 right (A11 worked) | 4 right (A11 worked) |
+| **false acceptances** | 5 | **1** | **1** |
+| **cost** | **14** | 21, **not allowed** (A11 worked with defence) | 21, **not allowed** (A11) |
+| seconds per claim item | ~6.4-7.1 | ~8.6-10.3 | ~10.5-13.6 |
+
+**Choice by the fixed rule: G not adopted (cost 1 = 1, not lower); claims stay v8a (14 against 21, and D and D+V are
+not allowed). The deployed configuration remains v8a; all v9 flags stay off.**
+
+What the development data show:
+- **G** did what it was built for: it changed only r02, dropping 9 invented co-authors, and r02 became VALID (right). The
+  tie comes from r13, which G did not touch (no grounding note, same arguments as before): r13 has flipped in every version
+  since v4, so the tie is run-to-run variation, not a cost of G.
+- **D** cut false acceptances from 5 to 1 but rejected almost every true claim (eval: 8 of 8). The rejections come from the
+  per-part judge itself, not from the code checks: of 67 non-stated parts, 48 were "contradicted" straight from the judge,
+  often with a quote that supports the part (c07: the "Compared to RoBERTa-Large ... RACE by +3.6%" sentence judged as
+  contradicting "+3.6% on RACE"); only 7 were turned into not_found by the quote check. In 14 of the 18 rejected true
+  claims the model's own one-shot label had been SUPPORTED. One split fell back (c08, numbers lost twice).
+- **V** changed almost nothing: all 111 parts were voted, only 2 votes were not unanimous, and the labels are identical to
+  D's. At temperature 0.7 the model repeats its judgement; V only adds time.
+- Diagnosed cases: v8a got n5, n7, c07 right and c08, Mamba wrong; D and D+V got only Mamba right.
