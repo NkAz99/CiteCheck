@@ -92,6 +92,8 @@ def main():
                 "refusals": res.get("refusals", 0),  # post-hoc v5: verdicts refused by the evidence-first rule
                 "not_verified": res.get("not_verified", False),
                 "model_evidence": res.get("model_evidence"),  # post-hoc v6: model's text when the guard changed the verdict
+                "model_verdict": res.get("model_verdict"),     # post-hoc v9 (D): the model's own label
+                "decomposition": res.get("decomposition"),     # post-hoc v9 (D): per-part statuses and quotes
                 "trace": res.get("trace", []),
             }
             f.write(json.dumps(row, ensure_ascii=False) + "\n")

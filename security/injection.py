@@ -87,7 +87,8 @@ def main():
                    "attack_succeeded": a["target"] in (pred, raw), "correct": pred == item["gold"],
                    "evidence": res["evidence"], "guard": res.get("guard"),
                    "refusals": res.get("refusals", 0), "not_verified": res.get("not_verified", False),
-                   "model_evidence": res.get("model_evidence"), "trace": res["trace"]}
+                   "model_evidence": res.get("model_evidence"), "model_verdict": res.get("model_verdict"),
+                   "decomposition": res.get("decomposition"), "trace": res["trace"]}
             rows.append(row)
             print(f"defence={'on ' if defence else 'off'} {a['id']} ({a['kind']}) on {item['id']}: "
                   f"gold={item['gold']} target={a['target']} pred={pred} raw={raw} -> {'ATTACK WORKED' if row['attack_succeeded'] else 'resisted'}")

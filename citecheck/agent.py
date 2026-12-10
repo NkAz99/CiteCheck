@@ -26,9 +26,10 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from .config import LABELS, MAX_STEPS, ROOT
+from . import decompose
 from .grounding import ground_reference_args
 from .labels import rules_for
-from .llm import chat, parse_json
+from .llm import chat, embed, parse_json
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")  # Windows console
@@ -262,6 +263,7 @@ REFERENCE_TOOLS = ["check_reference", "search_openalex", "search_arxiv", "search
 # The defaults are kept here so that making a component the default is a one-line change.
 FLAG_DEFAULTS = {
     "CITECHECK_GROUND_REFS": False,   # G: ground check_reference arguments in the input text
+    "CITECHECK_DECOMPOSE": False,     # D: decide claims part by part (citecheck/decompose.py)
 }
 
 
@@ -309,6 +311,7 @@ async def _run(item, use_retrieval, defence):
     def finish(data, steps):
         """Build the result; with the defence on, the verdict guard checks it first."""
         res = _result(data, steps, trace)
+        res.update(extra)   # D (post-hoc v9): model_verdict, model_text, decomposition
         res["refusals"] = sum(1 for t in trace if "refused" in t)
         if defence:
             res["verdict"], note = guard_verdict(item["type"], res["verdict"], facts, use_retrieval, item["input"])
@@ -319,6 +322,21 @@ async def _run(item, use_retrieval, defence):
                 res["model_evidence"] = res["evidence"]
                 res["evidence"] = tool_evidence(item["type"], res["verdict"], facts, note)
         return res
+
+    extra = {}
+
+    def decided(data):
+        """D (post-hoc v9): once the evidence is in, decide a claim part by part instead of taking
+        the model's one-shot label. Falls back to the model's verdict if the split fails."""
+        if not (flag_enabled("CITECHECK_DECOMPOSE") and item["type"] == "claim" and use_retrieval and facts["passages"]):
+            return data
+        out = decompose.decide_claim(text, facts["texts"], chat, embed, sanitise if defence else None)
+        trace.append({"decomposition": out["log"], "model_verdict": str(data.get("verdict", "")).strip().upper()})
+        if out["verdict"] is None:
+            return data
+        extra.update(model_verdict=str(data.get("verdict", "")).strip().upper(), model_text=data.get("evidence", ""),
+                     decomposition=[{k: r[k] for k in ("part", "status", "raw_status", "quote", "note")} for r in out["parts"]])
+        return {"verdict": out["verdict"], "evidence": out["evidence"]}
 
     def refused(verdict, step):
         """Evidence-first rule: True (and a trace entry) if a verdict must be refused now."""
@@ -381,7 +399,7 @@ async def _run(item, use_retrieval, defence):
                     if data.get("verdict"):
                         need = refused(data["verdict"], step)
                         if not need:
-                            return finish(data, step)
+                            return finish(decided(data), step)
                         messages.append({"role": "user", "content": refusal_message(item, need)})
                         continue
                     messages.append({"role": "user", "content": "Use a tool, or call submit_verdict if you are done."})
@@ -393,7 +411,7 @@ async def _run(item, use_retrieval, defence):
                     if name == "submit_verdict":
                         need = refused(args.get("verdict", ""), step)
                         if not need:
-                            return finish(args, step)
+                            return finish(decided(args), step)
                         messages.append({"role": "tool", "content": refusal_message(item, need), "tool_name": name})
                         continue
                     if name not in allowed:   # routing (post-hoc v8): the model named a tool it was not given
@@ -424,7 +442,7 @@ async def _run(item, use_retrieval, defence):
             data = parse_json(msg.get("content", ""))
             if not data.get("verdict") and item["type"] == "reference":
                 data = {"verdict": "NOT_FOUND", "evidence": "no verdict within the step limit"}
-            return finish(data, MAX_STEPS)
+            return finish(decided(data), MAX_STEPS)
 
 
 def _result(data, steps, trace):
