@@ -7,9 +7,10 @@ import ollama
 from .config import LLM_OPTIONS, MODEL
 
 
-def chat(messages, tools=None, json_mode=False, model=MODEL):
-    """One chat call. Returns the assistant message as a dict."""
-    kwargs = {"model": model, "messages": messages, "options": LLM_OPTIONS}
+def chat(messages, tools=None, json_mode=False, model=MODEL, options=None):
+    """One chat call. Returns the assistant message as a dict.
+    `options` override LLM_OPTIONS for this call only (post-hoc v9: the votes of flag V)."""
+    kwargs = {"model": model, "messages": messages, "options": {**LLM_OPTIONS, **(options or {})}}
     if tools:
         kwargs["tools"] = tools
     if json_mode:

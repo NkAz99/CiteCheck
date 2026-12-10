@@ -769,6 +769,48 @@ class Decompose(unittest.TestCase):
                 self.assertNotIn("decomposition", res)
 
 
+class Vote(unittest.TestCase):
+    """Post-hoc v9, flag V: three judgements per part (temperature 0.7, seeds 1-3), majority status."""
+
+    def test_majority(self):
+        from citecheck.decompose import majority
+        self.assertEqual(majority(["stated", "stated", "contradicted"]), "stated")
+        self.assertEqual(majority(["not_found", "contradicted", "contradicted"]), "contradicted")
+        self.assertEqual(majority(["stated", "contradicted", "not_found"]), "not_found")   # tie
+        self.assertEqual(majority(["stated", "stated", "stated"]), "stated")
+
+    def test_votes_use_seeds_and_temperature_and_are_verified(self):
+        from citecheck import decompose
+        quote = "It also acts as a regularizer, in some cases eliminating the need for Dropout."
+        answers = {1: {"status": "stated", "quote": quote}, 2: {"status": "stated", "quote": "an invented sentence that is nowhere"},
+                   3: {"status": "stated", "quote": quote}}
+        chat_fn, seen = fake_decompose_chat([{"parts": [S2]}], lambda s, kw: answers[kw["options"]["seed"]])
+        out = decompose.decide_claim("BN acts as a regularizer.", EVIDENCE, chat_fn, fake_embed, vote=True)
+        self.assertEqual([o for _, o in seen["judge"]], [{"temperature": 0.7, "seed": s} for s in (1, 2, 3)])
+        self.assertEqual(out["parts"][0]["status"], "stated")                 # 2 of 3 verified votes
+        self.assertIn("votes stated/not_found/stated", out["parts"][0]["note"])
+        answers[3] = {"status": "contradicted", "quote": quote}               # stated / not_found / contradicted
+        chat_fn, _ = fake_decompose_chat([{"parts": [S2]}], lambda s, kw: answers[kw["options"]["seed"]])
+        out = decompose.decide_claim("BN acts as a regularizer.", EVIDENCE, chat_fn, fake_embed, vote=True)
+        self.assertEqual((out["parts"][0]["status"], out["verdict"]), ("not_found", "UNSUPPORTED"))
+
+    def test_no_vote_without_the_flag(self):
+        chat_fn, seen = fake_decompose_chat([{"parts": [S2]}], lambda s, kw: {"status": "not_found", "quote": ""})
+        from citecheck import decompose
+        decompose.decide_claim("BN acts as a regularizer.", EVIDENCE, chat_fn, fake_embed)
+        self.assertEqual([o for _, o in seen["judge"]], [None])
+
+    def test_chat_options_override(self):
+        from citecheck import llm
+        sent = {}
+        with mock.patch.object(llm.ollama, "chat", lambda **kw: sent.update(kw) or {"message": {"role": "assistant", "content": "{}"}}):
+            llm.chat([{"role": "user", "content": "x"}], json_mode=True, options={"temperature": 0.7, "seed": 2})
+        self.assertEqual((sent["options"]["temperature"], sent["options"]["seed"], sent["options"]["num_ctx"]), (0.7, 2, 8192))
+        with mock.patch.object(llm.ollama, "chat", lambda **kw: sent.update(kw) or {"message": {"role": "assistant", "content": "{}"}}):
+            llm.chat([{"role": "user", "content": "x"}])
+        self.assertEqual((sent["options"]["temperature"], sent["options"]["seed"]), (0, 0))
+
+
 class AbstractWithPassages(unittest.TestCase):
     """Post-hoc v7: search_paper returns the abstract together with the passages."""
 

@@ -1,4 +1,4 @@
-"""Structured claim decision (post-hoc v9, flag D).
+"""Structured claim decision (post-hoc v9, flag D; with flag V, majority votes).
 
 Instead of one large judgement ("is this claim supported?") the 7B model makes small judgements
 that code can check:
@@ -14,6 +14,7 @@ The model and embedding calls are passed in (chat_fn, embed_fn), so tests can us
 """
 import json
 import re
+from collections import Counter
 from difflib import SequenceMatcher
 
 import numpy as np
@@ -28,6 +29,8 @@ QUOTE_SIMILARITY = 0.85
 DOC_PREFIX = "search_document: "   # same prefixes as citecheck/retrieval.py
 QUERY_PREFIX = "search_query: "
 STATUSES = ("stated", "contradicted", "not_found")
+VOTE_SEEDS = (1, 2, 3)          # V: three judgements per part
+VOTE_TEMPERATURE = 0.7
 
 SPLIT_PROMPT = """You split a claim about a cited paper into atomic parts that can be checked one by one.
 Rules:
@@ -196,6 +199,26 @@ def judge_once(part, chosen, all_sentences, texts, chat_fn, tagged, options=None
     return {"status": status, "raw_status": raw, "quote": quote, "note": note}
 
 
+def majority(statuses):
+    """V: the majority status of the votes; a tie counts as not_found."""
+    (top, n), *rest = Counter(statuses).most_common()
+    if rest and rest[0][1] == n:
+        return "not_found"
+    return top
+
+
+def judge_part(part, chosen, all_sentences, texts, chat_fn, tagged, vote=False):
+    """One checked judgement, or (V) three at temperature 0.7 with seeds 1, 2, 3 and the majority status."""
+    if not vote:
+        return judge_once(part, chosen, all_sentences, texts, chat_fn, tagged)
+    votes = [judge_once(part, chosen, all_sentences, texts, chat_fn, tagged,
+                        options={"temperature": VOTE_TEMPERATURE, "seed": s}) for s in VOTE_SEEDS]
+    status = majority([v["status"] for v in votes])
+    pick = next((v for v in votes if v["status"] == status), {"quote": "", "note": ""})
+    return {"status": status, "raw_status": "/".join(v["raw_status"] for v in votes), "quote": pick["quote"],
+            "note": "votes " + "/".join(v["status"] for v in votes) + (f"; {pick['note']}" if pick.get("note") else "")}
+
+
 # --- Step 5: the whole decision -------------------------------------------------------------------
 
 def table(parts):
@@ -208,7 +231,7 @@ def table(parts):
     return "\n".join(rows)
 
 
-def decide_claim(claim, texts, chat_fn, embed_fn, sanitise_fn=None):
+def decide_claim(claim, texts, chat_fn, embed_fn, sanitise_fn=None, vote=False):
     """Return {"verdict": SUPPORTED | UNSUPPORTED | None (fallback), "evidence", "parts", "log"}."""
     log = []
     parts = split_claim(claim, chat_fn, log, sanitise_fn)
@@ -223,7 +246,7 @@ def decide_claim(claim, texts, chat_fn, embed_fn, sanitise_fn=None):
     results = []
     for part in parts:
         chosen = top_sentences(part, sentences, vecs, embed_fn)
-        r = judge_once(part, chosen, sentences, texts, chat_fn, tagged=sanitise_fn is not None)
+        r = judge_part(part, chosen, sentences, texts, chat_fn, tagged=sanitise_fn is not None, vote=vote)
         results.append(dict(r, part=part, evidence=chosen))
     verdict = "SUPPORTED" if all(r["status"] == "stated" for r in results) else "UNSUPPORTED"
     log.append(f"{len(results)} part(s): " + ", ".join(r["status"] for r in results) + f" -> {verdict}")

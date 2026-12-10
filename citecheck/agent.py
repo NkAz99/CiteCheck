@@ -264,6 +264,7 @@ REFERENCE_TOOLS = ["check_reference", "search_openalex", "search_arxiv", "search
 FLAG_DEFAULTS = {
     "CITECHECK_GROUND_REFS": False,   # G: ground check_reference arguments in the input text
     "CITECHECK_DECOMPOSE": False,     # D: decide claims part by part (citecheck/decompose.py)
+    "CITECHECK_VOTE": False,          # V (only with D): 3 judgements per part, majority status
 }
 
 
@@ -330,7 +331,8 @@ async def _run(item, use_retrieval, defence):
         the model's one-shot label. Falls back to the model's verdict if the split fails."""
         if not (flag_enabled("CITECHECK_DECOMPOSE") and item["type"] == "claim" and use_retrieval and facts["passages"]):
             return data
-        out = decompose.decide_claim(text, facts["texts"], chat, embed, sanitise if defence else None)
+        out = decompose.decide_claim(text, facts["texts"], chat, embed, sanitise if defence else None,
+                                     vote=flag_enabled("CITECHECK_VOTE"))
         trace.append({"decomposition": out["log"], "model_verdict": str(data.get("verdict", "")).strip().upper()})
         if out["verdict"] is None:
             return data
