@@ -26,6 +26,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from .config import LABELS, MAX_STEPS, ROOT
+from .grounding import ground_reference_args
 from .labels import rules_for
 from .llm import chat, parse_json
 
@@ -257,6 +258,21 @@ CLAIM_TOOLS = ["get_abstract", "search_paper"]
 REFERENCE_TOOLS = ["check_reference", "search_openalex", "search_arxiv", "search_crossref", "search_dblp"]
 
 
+# --- Post-hoc v9 components, each behind its own flag ----------------------------------------
+# The defaults are kept here so that making a component the default is a one-line change.
+FLAG_DEFAULTS = {
+    "CITECHECK_GROUND_REFS": False,   # G: ground check_reference arguments in the input text
+}
+
+
+def flag_enabled(name):
+    """An environment flag: "1"/"true"/"yes"/"on" turns it on, "0"/"false"/"no"/"off" off; unset -> default."""
+    value = os.environ.get(name)
+    if value is None or not value.strip():
+        return FLAG_DEFAULTS.get(name, False)
+    return value.strip().lower() in ("1", "true", "yes", "on")
+
+
 def seed_enabled():
     """Seed retrieval (post-hoc v8), off by default: CITECHECK_SEED_RETRIEVAL=1 turns it on."""
     return os.environ.get("CITECHECK_SEED_RETRIEVAL", "0").strip().lower() in ("1", "true", "yes", "on")
@@ -385,6 +401,10 @@ async def _run(item, use_retrieval, defence):
                         messages.append({"role": "tool", "tool_name": name, "content": json.dumps(
                             {"error": f"{name} is not available for a {item['type']} item. Available: {', '.join(sorted(allowed))}"})})
                         continue
+                    if name == "check_reference" and flag_enabled("CITECHECK_GROUND_REFS"):
+                        # G (post-hoc v9): keep only fields that the (sanitised) input text supports
+                        args, notes = ground_reference_args(args, text)
+                        trace += [{"grounding": n} for n in notes]
                     messages.append({"role": "tool", "content": await run_tool(name, args), "tool_name": name})
 
             # out of steps and the evidence-first rule still not met: no verdict can be accepted

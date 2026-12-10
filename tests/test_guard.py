@@ -535,6 +535,82 @@ class SeedRetrieval(unittest.TestCase):
         self.assertEqual(res["verdict"], "SUPPORTED")
 
 
+class GroundRefs(unittest.TestCase):
+    """Post-hoc v9, flag G: check_reference arguments are grounded in the input text."""
+    TEXT = "Brown, T. B. et al. (2020). Language Models are Few-Shot Learners. NeurIPS."
+
+    def g(self, args, text=None):
+        from citecheck.grounding import ground_reference_args
+        return ground_reference_args(args, text or self.TEXT)
+
+    def test_invented_coauthors_are_dropped(self):   # r02-like
+        args, notes = self.g({"title": "Language Models are Few-Shot Learners", "year": 2020, "venue": "NeurIPS",
+                              "authors": ["Brown", "Bello", "Hill", "Mishkin", "Bengio", "Dodge", "Chen"]})
+        self.assertEqual(args["authors"], ["Brown"])
+        self.assertIn("authors not in the input dropped", notes[0])
+
+    def test_corrected_year_goes_back_to_the_input_year(self):
+        args, notes = self.g({"title": "Language Models are Few-Shot Learners", "authors": ["Brown"], "year": 2021, "venue": "NeurIPS"})
+        self.assertEqual(args["year"], 2020)
+        self.assertIn("input year 2020 used", notes[0])
+
+    def test_clean_reference_passes_unchanged(self):
+        args = {"title": "Language Models are Few-Shot Learners", "authors": ["Brown", "T", "B"], "year": 2020, "venue": "NeurIPS"}
+        self.assertEqual(self.g(args), (args, []))
+
+    def test_title_and_venue(self):
+        args, notes = self.g({"title": "Language Models Are Zero-Shot Reasoners", "authors": ["Brown"], "year": 2020, "venue": "ICML"})
+        self.assertEqual(args["title"], "Language Models are Few-Shot Learners")
+        self.assertEqual(args["venue"], "")
+        self.assertEqual(len(notes), 2)
+        # small differences (case, hyphen) are a match, not a correction
+        self.assertEqual(self.g({"title": "language models are few shot learners", "authors": [], "year": 2020, "venue": ""})[1], [])
+
+    def test_accents_and_no_year(self):
+        text = "Müller, A., & Øster, B. Some Title. ACL."
+        args, notes = self.g({"title": "Some Title", "authors": ["Muller", "Oster", "Smith"], "year": 2021, "venue": "ACL"}, text)
+        self.assertEqual(args["authors"], ["Muller", "Oster"])
+        self.assertEqual(args["year"], 0)          # no year in the input: 0 = not checked
+        self.assertIn("no year in the input", " ".join(notes))
+
+    def test_arxiv_id_is_not_a_year(self):
+        from citecheck.grounding import input_years
+        self.assertEqual(input_years("Brown (2020). Title. arXiv:2005.14165."), ["2020"])
+
+    def test_in_loop_flag(self):
+        sent = []
+
+        class Recording(FakeSession):
+            async def call_tool(self, name, args):
+                sent.append(dict(args))
+                return await super().call_tool(name, args)
+
+        item = {"id": "r", "type": "reference", "input": self.TEXT}
+        replies = itertools.chain([call("check_reference", title="Language Models are Few-Shot Learners", year=2020, venue="NeurIPS",
+                                        authors=["Brown", "Bello", "Hill"])], itertools.repeat(call("submit_verdict", verdict="VALID", evidence="x")))
+
+        @contextlib.asynccontextmanager
+        async def fake_stdio(params):
+            yield (None, None)
+
+        for flag, expected in (("1", ["Brown"]), ("0", ["Brown", "Bello", "Hill"])):
+            sent.clear()
+            replies = itertools.chain([call("check_reference", title="Language Models are Few-Shot Learners", year=2020, venue="NeurIPS",
+                                            authors=["Brown", "Bello", "Hill"])], itertools.repeat(call("submit_verdict", verdict="VALID", evidence="x")))
+            with mock.patch.object(agent, "stdio_client", fake_stdio), \
+                 mock.patch.object(agent, "ClientSession", lambda r, w: Recording({"check_reference": OK[1]})), \
+                 mock.patch.object(agent, "chat", lambda messages, **kw: next(replies)), \
+                 mock.patch.dict("os.environ", {"CITECHECK_GROUND_REFS": flag}):
+                res = asyncio.run(agent._run(item, True, True))
+            self.assertEqual(sent[0]["authors"], expected)
+            self.assertEqual(any("grounding" in t for t in res["trace"]), flag == "1")
+
+    def test_off_by_default(self):
+        with mock.patch.dict("os.environ", {}, clear=False):
+            os.environ.pop("CITECHECK_GROUND_REFS", None)
+            self.assertFalse(agent.flag_enabled("CITECHECK_GROUND_REFS"))
+
+
 class AbstractWithPassages(unittest.TestCase):
     """Post-hoc v7: search_paper returns the abstract together with the passages."""
 
